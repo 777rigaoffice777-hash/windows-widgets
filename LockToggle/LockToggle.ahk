@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "1.8"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "1.9"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -500,7 +500,15 @@ LidPresent() {
 HibernateAllowed() => DllCall("powrprof\IsPwrHibernateAllowed", "UChar") != 0
 
 ; "Fast startup" turns a shut-down into a half-hibernation. It only works when hibernation is enabled.
-FastStartupActive() => RegRead("HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", 0) = 1 && HibernateAllowed()
+; A group policy (Policies\...\System\HiberbootEnabled) overrides the normal setting. Missing value = Windows default (on).
+FastStartupPolicy() => RegRead("HKLM\SOFTWARE\Policies\Microsoft\Windows\System", "HiberbootEnabled", "")
+FastStartupSetting() {
+    pol := FastStartupPolicy()
+    if (pol != "")
+        return Integer(pol) = 1
+    return RegRead("HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", 1) = 1
+}
+FastStartupActive() => FastStartupSetting() && HibernateAllowed()
 
 LidRead(&ac, &dc) {
     ac := -1, dc := -1, p := 0
@@ -1022,10 +1030,18 @@ class Widget {
             if (this.lidAC = it[1] && this.lidDC = it[1])
                 m.Check(it[2])
         }
-        if (this.lidAC = 3 && this.fastOn) {
-            m.Add()
-            m.Add("Отключить «Быстрый запуск» (выключать полностью)…", (*) => this.DisableFastStartup())
-        }
+        ; fast startup: the check mark always shows the real Windows state, read just now
+        m.Add()
+        fsName := "Быстрый запуск Windows"
+        if (FastStartupSetting() && !HibernateAllowed())
+            fsName .= " (не работает: гибернация выключена)"
+        if (FastStartupPolicy() != "")
+            fsName .= " — задан политикой"
+        m.Add(fsName, (*) => this.ToggleFastStartup())
+        if this.fastOn
+            m.Check(fsName)
+        if (FastStartupPolicy() != "")
+            m.Disable(fsName)
         CoordMode("Menu", "Screen")
         WinGetPos(&wx, &wy, , , this.hwnd)
         m.Show(wx + this.rLid[1], wy + this.rLid[2] + this.rLid[4] + 2)
@@ -1041,23 +1057,34 @@ class Widget {
             return
         }
         if (a = 3 && this.fastOn)
-            this.DisableFastStartup()
+            this.ToggleFastStartup()
     }
 
-    ; With "Fast startup" on, "shut down" keeps part of Windows on disk (like hibernation). Switching it off needs admin rights once.
-    static DisableFastStartup() {
-        if (MsgBox("В Windows включён «Быстрый запуск»: при выключении часть системы сохраняется на диск, "
-            . "поэтому ноутбук выключается не до конца.`n`nОтключить «Быстрый запуск», чтобы ноутбук выключался полностью?`n"
-            . "Windows спросит разрешение администратора.", APP_TITLE, "YesNo Icon?") != "Yes")
-            return
-        try RunWait('*RunAs "' A_ComSpec '" /c reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f', , "Hide")
+    ; Fast startup on/off (admin rights: Windows asks once). Turning it on also needs hibernation, so that is switched on too.
+    ; The result is read back from Windows; only that is reported.
+    static ToggleFastStartup() {
         this.ReadLid()
-        Log("быстрый запуск: " (this.fastOn ? "остался включён" : "отключён"))
-        this.Render()
-        if this.fastOn
-            MsgBox("«Быстрый запуск» остался включён (разрешение не дали?). Можно попробовать снова: нажмите «Крышка» на виджете.", APP_TITLE, "Icon!")
+        turnOn := !this.fastOn
+        needHib := turnOn && !HibernateAllowed()
+        if turnOn
+            msg := "Включить «Быстрый запуск» Windows?`n`nКомпьютер будет загружаться быстрее, но «Выключить» перестанет выключать его полностью: "
+                . "часть системы сохраняется на диск." (needHib ? "`n`nДля этого будет включена и гибернация (файл hiberfil.sys на диске C)." : "")
         else
-            TrayTip("Готово: при закрытии крышки ноутбук будет выключаться полностью.", APP_TITLE, "Iconi")
+            msg := "Отключить «Быстрый запуск» Windows?`n`nТогда «Выключить» (и закрытие крышки с действием «Выключить») выключает ноутбук полностью."
+        if (MsgBox(msg "`n`nWindows спросит разрешение администратора.", APP_TITLE, "YesNo Icon?") != "Yes")
+            return
+        cmd := 'reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d ' (turnOn ? 1 : 0) ' /f'
+        if needHib
+            cmd .= " & powercfg /hibernate on"
+        try RunWait('*RunAs "' A_ComSpec '" /c ' cmd, , "Hide")
+        this.ReadLid()
+        ok := this.fastOn = turnOn
+        Log("быстрый запуск: просили " (turnOn ? "включить" : "отключить") ", сейчас " (this.fastOn ? "включён" : "выключен"))
+        this.Render()
+        if ok
+            TrayTip(turnOn ? "«Быстрый запуск» включён." : "«Быстрый запуск» отключён: выключение теперь полное.", APP_TITLE, "Iconi")
+        else
+            MsgBox("Не получилось (разрешение администратора не дали?).`n`nСейчас «Быстрый запуск» " (this.fastOn ? "включён" : "выключен") ".", APP_TITLE, "Icon!")
     }
 
     static ToggleTop() {
