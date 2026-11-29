@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "1.9"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.0"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -629,7 +629,7 @@ Watchdog(cls) {
 class Widget {
     static gui := 0, hwnd := 0, sc := 1, W := 0, H := 0
     static isOn := true, hover := -1, pressed := -1, sliding := false, tracking := false
-    static hasLid := false, lidAC := -1, lidDC := -1, fastOn := false, rLid := [0, 0, 0, 0]
+    static hasLid := false, lidAC := -1, lidDC := -1, fastOn := false, fsSetting := false, fsPolicy := "", rLid := [0, 0, 0, 0]
     static rMain := [0, 0, 0, 0], rHours := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], rSlider := [0, 0, 0, 0]
     static trackX0 := 0, trackX1 := 0
     static fMain := 0, fSub := 0, fBtn := 0, fVer := 0
@@ -645,7 +645,7 @@ class Widget {
             if (a = "--show-lid")      ; for testing on a PC without a lid
                 this.hasLid := true
         this.ReadLid()
-        this.W := RoundEven(272 * this.sc), this.H := RoundEven((134 + (this.hasLid ? 32 : 0)) * this.sc)   ; same width as the week calendar
+        this.W := RoundEven(272 * this.sc), this.H := RoundEven((134 + 32) * this.sc)   ; same width as the week calendar
         this.fMain := Gp.Font("Segoe UI Semibold", 15 * this.sc)
         this.fSub := Gp.Font("Segoe UI", 12 * this.sc)
         this.fBtn := Gp.Font("Segoe UI Semibold", 13 * this.sc)
@@ -669,8 +669,8 @@ class Widget {
             MonitorGetWorkArea(MonitorGetPrimary(), &l, &t, &r, &b)
             x := r - this.W - Integer(16 * this.sc), y := b - this.H - Integer(16 * this.sc)
         }
-        ; the lid row makes the widget 32 px taller: the first time, grow upwards so it does not cover what is below
-        if (this.hasLid && Cfg.X != -2147483648 && !FileExist(SETTINGS_DIR "\lid-row.txt")) {
+        ; the top row (lid / fast startup) makes the widget 32 px taller: the first time, grow upwards so it does not cover what is below
+        if (Cfg.X != -2147483648 && !FileExist(SETTINGS_DIR "\lid-row.txt")) {
             y -= RoundEven(32 * this.sc)
             Cfg.X := x, Cfg.Y := y
             Cfg.Save()
@@ -983,6 +983,7 @@ class Widget {
         sl.Add("Подсказка: правая кнопка мыши по кнопке времени", (*) => 0)
         sl.Disable("Подсказка: правая кнопка мыши по кнопке времени")
         m.Add("Время кнопок", sl)
+        this.AddFastItem(m)
         m.Add("Включать блокировку после перезагрузки", (*) => this.ToggleRelock())
         if Cfg.RelockAfterBoot
             m.Check("Включать блокировку после перезагрузки")
@@ -1002,11 +1003,30 @@ class Widget {
     static MenuTr(lv, *) => this.SetTransparency(lv)
 
     ; ---------- laptop lid ----------
+    ; Reads the real Windows state: fast startup on every PC, lid action on laptops.
     static ReadLid() {
+        this.fsPolicy := FastStartupPolicy(), this.fsSetting := FastStartupSetting(), this.fastOn := FastStartupActive()
         if !this.hasLid
             return
         LidRead(&ac, &dc)
-        this.lidAC := ac, this.lidDC := dc, this.fastOn := FastStartupActive()
+        this.lidAC := ac, this.lidDC := dc
+    }
+
+    static FastText() => this.fastOn ? "включён" : this.fsSetting ? "не работает" : "выключен"
+
+    ; Fast startup item for a menu: the check mark is the real Windows state, read just now.
+    static AddFastItem(m) {
+        this.ReadLid()
+        fsName := "Быстрый запуск Windows"
+        if (this.fsSetting && !this.fastOn)
+            fsName .= " (не работает: гибернация выключена)"
+        if (this.fsPolicy != "")
+            fsName .= " — задан политикой"
+        m.Add(fsName, (*) => this.ToggleFastStartup())
+        if this.fastOn
+            m.Check(fsName)
+        if (this.fsPolicy != "")
+            m.Disable(fsName)
     }
 
     static LidText() {
@@ -1020,28 +1040,20 @@ class Widget {
     static ShowLidMenu() {
         this.ReadLid()
         m := Menu()
-        m.Add("Что делать при закрытии крышки:", (*) => 0)
-        m.Disable("Что делать при закрытии крышки:")
-        items := [[3, "Выключить полностью"], [0, "Ничего не делать"], [1, "Сон"]]
-        if HibernateAllowed()
-            items.Push([2, "Гибернация"])
-        for it in items {
-            m.Add(it[2], this.SetLid.Bind(this, it[1]))
-            if (this.lidAC = it[1] && this.lidDC = it[1])
-                m.Check(it[2])
+        if this.hasLid {
+            m.Add("Что делать при закрытии крышки:", (*) => 0)
+            m.Disable("Что делать при закрытии крышки:")
+            items := [[3, "Выключить полностью"], [0, "Ничего не делать"], [1, "Сон"]]
+            if HibernateAllowed()
+                items.Push([2, "Гибернация"])
+            for it in items {
+                m.Add(it[2], this.SetLid.Bind(this, it[1]))
+                if (this.lidAC = it[1] && this.lidDC = it[1])
+                    m.Check(it[2])
+            }
+            m.Add()
         }
-        ; fast startup: the check mark always shows the real Windows state, read just now
-        m.Add()
-        fsName := "Быстрый запуск Windows"
-        if (FastStartupSetting() && !HibernateAllowed())
-            fsName .= " (не работает: гибернация выключена)"
-        if (FastStartupPolicy() != "")
-            fsName .= " — задан политикой"
-        m.Add(fsName, (*) => this.ToggleFastStartup())
-        if this.fastOn
-            m.Check(fsName)
-        if (FastStartupPolicy() != "")
-            m.Disable(fsName)
+        this.AddFastItem(m)
         CoordMode("Menu", "Screen")
         WinGetPos(&wx, &wy, , , this.hwnd)
         m.Show(wx + this.rLid[1], wy + this.rLid[2] + this.rLid[4] + 2)
@@ -1111,7 +1123,7 @@ class Widget {
     static In(r, x, y) => x >= r[1] && x < r[1] + r[3] && y >= r[2] && y < r[2] + r[4]
 
     static HitTest(x, y) {
-        if (this.hasLid && this.In(this.rLid, x, y))
+        if this.In(this.rLid, x, y)
             return BTN_LID
         if this.In(this.rMain, x, y)
             return BTN_MAIN
@@ -1293,16 +1305,17 @@ class Widget {
         btnA := 110 + alpha * 145 // 255
 
         pad := S(8)
-        ; ---- lid action (laptops only) ----
+        ; ---- top row: lid action on laptops, fast startup on PCs without a lid ----
         top := pad
-        if this.hasLid {
+        if true {
             this.rLid := [pad, pad, W - 2 * pad, S(26)]
             rl := this.rLid
             la := Min(255, btnA * 55 // 100 + (this.hover = BTN_LID ? 40 : 0) - (this.pressed = BTN_LID ? 40 : 0))
             Gp.FillRounded(g, ARGBc(Max(la, 20), [70, 78, 92]), rl[1], rl[2], rl[3], rl[4], S(7))
             Gp.DrawRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), 1, rl[1], rl[2], rl[3], rl[4], S(7))
-            this.Txt(g, "Крышка:", this.fSub, dim, rl[1] + S(8), rl[2], S(58), rl[4], 0)
-            this.Txt(g, this.LidText(), this.fBtn, fg, rl[1] + S(64), rl[2], rl[3] - S(64) - S(24), rl[4], 0)
+            lw := this.hasLid ? S(58) : S(112)
+            this.Txt(g, this.hasLid ? "Крышка:" : "Быстрый запуск:", this.fSub, dim, rl[1] + S(8), rl[2], lw, rl[4], 0)
+            this.Txt(g, this.hasLid ? this.LidText() : this.FastText(), this.fBtn, fg, rl[1] + S(6) + lw, rl[2], rl[3] - S(6) - lw - S(24), rl[4], 0)
             this.Txt(g, "▾", this.fBtn, fg, rl[1] + rl[3] - S(24), rl[2], S(18), rl[4], 1)
             top := pad + rl[4] + S(6)
         }
