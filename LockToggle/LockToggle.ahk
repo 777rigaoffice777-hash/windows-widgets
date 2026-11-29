@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "1.7"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "1.8"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -20,7 +20,7 @@ global SETTINGS_FILE := SETTINGS_DIR "\settings.ini"
 global DEFAULT_SLOTS := [60, 420, 1440]   ; timer buttons, minutes (1 h / 7 h / 24 h); each can be changed by right-click
 global MAX_SLOT_MIN := 30 * 1440
 global MAX_TR := 95
-global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4
+global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4, BTN_LID := 5
 global TICKS_1601 := 504911232000000000
 ; ---- install / autostart / daily update (same in every widget) ----
 global REPO_RAW := "https://raw.githubusercontent.com/777rigaoffice777-hash/windows-widgets/main/"
@@ -481,6 +481,56 @@ class Gp {
     }
 }
 
+; ======================= laptop lid: what Windows does when the lid is closed =======================
+; The setting of the active power plan (both on mains and on battery). No admin rights needed.
+; Values: 0 nothing, 1 sleep, 2 hibernate, 3 shut down.
+LidGuid(s) {
+    g := Buffer(16, 0)
+    DllCall("ole32\CLSIDFromString", "Str", s, "Ptr", g)
+    return g
+}
+
+LidPresent() {
+    caps := Buffer(128, 0)    ; SYSTEM_POWER_CAPABILITIES: 3rd byte = LidPresent
+    if (DllCall("powrprof\CallNtPowerInformation", "Int", 4, "Ptr", 0, "UInt", 0, "Ptr", caps, "UInt", caps.Size, "UInt") != 0)
+        return false
+    return NumGet(caps, 2, "UChar") != 0
+}
+
+HibernateAllowed() => DllCall("powrprof\IsPwrHibernateAllowed", "UChar") != 0
+
+; "Fast startup" turns a shut-down into a half-hibernation. It only works when hibernation is enabled.
+FastStartupActive() => RegRead("HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", 0) = 1 && HibernateAllowed()
+
+LidRead(&ac, &dc) {
+    ac := -1, dc := -1, p := 0
+    if (DllCall("powrprof\PowerGetActiveScheme", "Ptr", 0, "Ptr*", &p, "UInt") != 0)
+        return
+    sub := LidGuid("{4f971e89-eebd-4455-a8de-9e59040e7347}"), st := LidGuid("{5ca83367-6e45-459f-a27b-476b1d01c936}")
+    v := 0
+    if (DllCall("powrprof\PowerReadACValueIndex", "Ptr", 0, "Ptr", p, "Ptr", sub, "Ptr", st, "UInt*", &v, "UInt") = 0)
+        ac := v
+    v := 0
+    if (DllCall("powrprof\PowerReadDCValueIndex", "Ptr", 0, "Ptr", p, "Ptr", sub, "Ptr", st, "UInt*", &v, "UInt") = 0)
+        dc := v
+    DllCall("LocalFree", "Ptr", p)
+}
+
+; Writes the action for mains and battery, applies the plan, reads it back: true only when Windows really has it.
+LidWrite(action) {
+    p := 0
+    if (DllCall("powrprof\PowerGetActiveScheme", "Ptr", 0, "Ptr*", &p, "UInt") != 0)
+        return false
+    sub := LidGuid("{4f971e89-eebd-4455-a8de-9e59040e7347}"), st := LidGuid("{5ca83367-6e45-459f-a27b-476b1d01c936}")
+    DllCall("powrprof\PowerWriteACValueIndex", "Ptr", 0, "Ptr", p, "Ptr", sub, "Ptr", st, "UInt", action, "UInt")
+    DllCall("powrprof\PowerWriteDCValueIndex", "Ptr", 0, "Ptr", p, "Ptr", sub, "Ptr", st, "UInt", action, "UInt")
+    DllCall("powrprof\PowerSetActiveScheme", "Ptr", 0, "Ptr", p, "UInt")
+    DllCall("LocalFree", "Ptr", p)
+    LidRead(&ac, &dc)
+    return ac = action && dc = action
+}
+
+LidName(a) => a = 0 ? "Ничего не делать" : a = 1 ? "Сон" : a = 2 ? "Гибернация" : a = 3 ? "Выключить" : "?"
 ; ======================= log, safe start, watchdog (same block in every widget) =======================
 ; The log (%APPDATA%\<Name>\log.txt) shows what happened at startup on a computer we cannot look at.
 Log(msg) {
@@ -571,6 +621,7 @@ Watchdog(cls) {
 class Widget {
     static gui := 0, hwnd := 0, sc := 1, W := 0, H := 0
     static isOn := true, hover := -1, pressed := -1, sliding := false, tracking := false
+    static hasLid := false, lidAC := -1, lidDC := -1, fastOn := false, rLid := [0, 0, 0, 0]
     static rMain := [0, 0, 0, 0], rHours := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], rSlider := [0, 0, 0, 0]
     static trackX0 := 0, trackX1 := 0
     static fMain := 0, fSub := 0, fBtn := 0, fVer := 0
@@ -581,7 +632,12 @@ class Widget {
         Cfg.Load()
         Gp.Start()
         this.sc := A_ScreenDPI / 96
-        this.W := RoundEven(272 * this.sc), this.H := RoundEven(134 * this.sc)   ; same width as the week calendar
+        this.hasLid := LidPresent()
+        for a in A_Args
+            if (a = "--show-lid")      ; for testing on a PC without a lid
+                this.hasLid := true
+        this.ReadLid()
+        this.W := RoundEven(272 * this.sc), this.H := RoundEven((134 + (this.hasLid ? 32 : 0)) * this.sc)   ; same width as the week calendar
         this.fMain := Gp.Font("Segoe UI Semibold", 15 * this.sc)
         this.fSub := Gp.Font("Segoe UI", 12 * this.sc)
         this.fBtn := Gp.Font("Segoe UI Semibold", 13 * this.sc)
@@ -604,6 +660,13 @@ class Widget {
         if !visible {
             MonitorGetWorkArea(MonitorGetPrimary(), &l, &t, &r, &b)
             x := r - this.W - Integer(16 * this.sc), y := b - this.H - Integer(16 * this.sc)
+        }
+        ; the lid row makes the widget 32 px taller: the first time, grow upwards so it does not cover what is below
+        if (this.hasLid && Cfg.X != -2147483648 && !FileExist(SETTINGS_DIR "\lid-row.txt")) {
+            y -= RoundEven(32 * this.sc)
+            Cfg.X := x, Cfg.Y := y
+            Cfg.Save()
+            try FileAppend("1", SETTINGS_DIR "\lid-row.txt")
         }
         relocked := this.RelockIfRestarted(FileExist(SETTINGS_DIR "\updated.txt") != "")
         this.Check()
@@ -635,6 +698,7 @@ class Widget {
 
     static Tick() {
         this.Check()
+        this.ReadLid()
         this.Render()
     }
 
@@ -874,7 +938,9 @@ class Widget {
             return
         this.XY(lParam, &x, &y)
         hit := this.HitTest(x, y)
-        if (hit >= 1 && hit <= 3)
+        if (hit = BTN_LID)
+            SetTimer(ObjBindMethod(this, "ShowLidMenu"), -1)
+        else if (hit >= 1 && hit <= 3)
             SetTimer(this.EditSlot.Bind(this, hit), -1)
         else
             SetTimer(ObjBindMethod(this, "ShowMenu"), -1)
@@ -927,6 +993,73 @@ class Widget {
 
     static MenuTr(lv, *) => this.SetTransparency(lv)
 
+    ; ---------- laptop lid ----------
+    static ReadLid() {
+        if !this.hasLid
+            return
+        LidRead(&ac, &dc)
+        this.lidAC := ac, this.lidDC := dc, this.fastOn := FastStartupActive()
+    }
+
+    static LidText() {
+        if (this.lidAC != this.lidDC)
+            return "сеть: " LidName(this.lidAC) ", батарея: " LidName(this.lidDC)
+        if (this.lidAC = 3)
+            return this.fastOn ? "Выключить (не полностью)" : "Выключить полностью"
+        return LidName(this.lidAC)
+    }
+
+    static ShowLidMenu() {
+        this.ReadLid()
+        m := Menu()
+        m.Add("Что делать при закрытии крышки:", (*) => 0)
+        m.Disable("Что делать при закрытии крышки:")
+        items := [[3, "Выключить полностью"], [0, "Ничего не делать"], [1, "Сон"]]
+        if HibernateAllowed()
+            items.Push([2, "Гибернация"])
+        for it in items {
+            m.Add(it[2], this.SetLid.Bind(this, it[1]))
+            if (this.lidAC = it[1] && this.lidDC = it[1])
+                m.Check(it[2])
+        }
+        if (this.lidAC = 3 && this.fastOn) {
+            m.Add()
+            m.Add("Отключить «Быстрый запуск» (выключать полностью)…", (*) => this.DisableFastStartup())
+        }
+        CoordMode("Menu", "Screen")
+        WinGetPos(&wx, &wy, , , this.hwnd)
+        m.Show(wx + this.rLid[1], wy + this.rLid[2] + this.rLid[4] + 2)
+    }
+
+    static SetLid(a, *) {
+        ok := LidWrite(a)
+        this.ReadLid()
+        Log("крышка: " LidName(a) (ok ? "" : " — Windows не приняла настройку"))
+        this.Render()
+        if !ok {
+            MsgBox("Windows не приняла настройку «" LidName(a) "».", APP_TITLE, "Iconx")
+            return
+        }
+        if (a = 3 && this.fastOn)
+            this.DisableFastStartup()
+    }
+
+    ; With "Fast startup" on, "shut down" keeps part of Windows on disk (like hibernation). Switching it off needs admin rights once.
+    static DisableFastStartup() {
+        if (MsgBox("В Windows включён «Быстрый запуск»: при выключении часть системы сохраняется на диск, "
+            . "поэтому ноутбук выключается не до конца.`n`nОтключить «Быстрый запуск», чтобы ноутбук выключался полностью?`n"
+            . "Windows спросит разрешение администратора.", APP_TITLE, "YesNo Icon?") != "Yes")
+            return
+        try RunWait('*RunAs "' A_ComSpec '" /c reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f', , "Hide")
+        this.ReadLid()
+        Log("быстрый запуск: " (this.fastOn ? "остался включён" : "отключён"))
+        this.Render()
+        if this.fastOn
+            MsgBox("«Быстрый запуск» остался включён (разрешение не дали?). Можно попробовать снова: нажмите «Крышка» на виджете.", APP_TITLE, "Icon!")
+        else
+            TrayTip("Готово: при закрытии крышки ноутбук будет выключаться полностью.", APP_TITLE, "Iconi")
+    }
+
     static ToggleTop() {
         Cfg.TopMost := !Cfg.TopMost
         WinSetAlwaysOnTop(Cfg.TopMost ? 1 : 0, this.hwnd)
@@ -951,6 +1084,8 @@ class Widget {
     static In(r, x, y) => x >= r[1] && x < r[1] + r[3] && y >= r[2] && y < r[2] + r[4]
 
     static HitTest(x, y) {
+        if (this.hasLid && this.In(this.rLid, x, y))
+            return BTN_LID
         if this.In(this.rMain, x, y)
             return BTN_MAIN
         Loop 3
@@ -1021,7 +1156,10 @@ class Widget {
         this.pressed := BTN_NONE
         DllCall("ReleaseCapture")
         if (was != BTN_NONE && this.HitTest(x, y) = was) {
-            if (was = BTN_MAIN) {
+            if (was = BTN_LID) {
+                this.Render()
+                SetTimer(ObjBindMethod(this, "ShowLidMenu"), -1)
+            } else if (was = BTN_MAIN) {
                 if this.isOn
                     this.DoOff(0)
                 else
@@ -1128,8 +1266,21 @@ class Widget {
         btnA := 110 + alpha * 145 // 255
 
         pad := S(8)
+        ; ---- lid action (laptops only) ----
+        top := pad
+        if this.hasLid {
+            this.rLid := [pad, pad, W - 2 * pad, S(26)]
+            rl := this.rLid
+            la := Min(255, btnA * 55 // 100 + (this.hover = BTN_LID ? 40 : 0) - (this.pressed = BTN_LID ? 40 : 0))
+            Gp.FillRounded(g, ARGBc(Max(la, 20), [70, 78, 92]), rl[1], rl[2], rl[3], rl[4], S(7))
+            Gp.DrawRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), 1, rl[1], rl[2], rl[3], rl[4], S(7))
+            this.Txt(g, "Крышка:", this.fSub, dim, rl[1] + S(8), rl[2], S(58), rl[4], 0)
+            this.Txt(g, this.LidText(), this.fBtn, fg, rl[1] + S(64), rl[2], rl[3] - S(64) - S(24), rl[4], 0)
+            this.Txt(g, "▾", this.fBtn, fg, rl[1] + rl[3] - S(24), rl[2], S(18), rl[4], 1)
+            top := pad + rl[4] + S(6)
+        }
         ; ---- main button ----
-        this.rMain := [pad, pad, W - 2 * pad, S(54)]
+        this.rMain := [pad, top, W - 2 * pad, S(54)]
         r := this.rMain
         stateC := this.isOn ? green : red
         mainA := Min(255, btnA + (this.hover = BTN_MAIN ? 30 : 0) - (this.pressed = BTN_MAIN ? 40 : 0))
