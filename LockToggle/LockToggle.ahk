@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.0"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.1"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -983,7 +983,9 @@ class Widget {
         sl.Add("Подсказка: правая кнопка мыши по кнопке времени", (*) => 0)
         sl.Disable("Подсказка: правая кнопка мыши по кнопке времени")
         m.Add("Время кнопок", sl)
-        this.AddFastItem(m)
+        fs := Menu()
+        this.AddFastItems(fs, false)
+        m.Add("Быстрый запуск Windows: " this.FastText(), fs)
         m.Add("Включать блокировку после перезагрузки", (*) => this.ToggleRelock())
         if Cfg.RelockAfterBoot
             m.Check("Включать блокировку после перезагрузки")
@@ -1012,23 +1014,33 @@ class Widget {
         this.lidAC := ac, this.lidDC := dc
     }
 
-    static FastText() => this.fastOn ? "включён" : this.fsSetting ? "не работает" : "выключен"
+    static FastText() => this.fastOn ? "включён" : "выключен"
 
-    ; Fast startup item for a menu: the check mark is the real Windows state, read just now.
-    static AddFastItem(m) {
+    ; Fast startup choice "Включён / Выключен": the check mark is the real Windows state, read just now.
+    static AddFastItems(m, header) {
         this.ReadLid()
-        fsName := "Быстрый запуск Windows"
-        if (this.fsSetting && !this.fastOn)
-            fsName .= " (не работает: гибернация выключена)"
-        if (this.fsPolicy != "")
-            fsName .= " — задан политикой"
-        m.Add(fsName, (*) => this.ToggleFastStartup())
-        if this.fastOn
-            m.Check(fsName)
-        if (this.fsPolicy != "")
-            m.Disable(fsName)
+        if header {
+            m.Add("Быстрый запуск Windows:", (*) => 0)
+            m.Disable("Быстрый запуск Windows:")
+        }
+        m.Add("Включён", (*) => this.SetFastStartup(true))
+        m.Add("Выключен", (*) => this.SetFastStartup(false))
+        m.Check(this.fastOn ? "Включён" : "Выключен")
+        if (this.fsPolicy != "") {
+            m.Disable("Включён"), m.Disable("Выключен")
+            m.Add("(задано групповой политикой)", (*) => 0)
+            m.Disable("(задано групповой политикой)")
+        } else if (this.fsSetting && !this.fastOn) {
+            m.Add("(в настройке включён, но гибернация выключена — не действует)", (*) => 0)
+            m.Disable("(в настройке включён, но гибернация выключена — не действует)")
+        }
     }
 
+    static SetFastStartup(on) {
+        this.ReadLid()
+        if (on != this.fastOn)
+            this.ToggleFastStartup()
+    }
     static LidText() {
         if (this.lidAC != this.lidDC)
             return "сеть: " LidName(this.lidAC) ", батарея: " LidName(this.lidDC)
@@ -1053,7 +1065,7 @@ class Widget {
             }
             m.Add()
         }
-        this.AddFastItem(m)
+        this.AddFastItems(m, this.hasLid)
         CoordMode("Menu", "Screen")
         WinGetPos(&wx, &wy, , , this.hwnd)
         m.Show(wx + this.rLid[1], wy + this.rLid[2] + this.rLid[4] + 2)
