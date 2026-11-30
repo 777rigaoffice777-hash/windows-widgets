@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.1"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.2"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -536,6 +536,20 @@ LidWrite(action) {
     DllCall("LocalFree", "Ptr", p)
     LidRead(&ac, &dc)
     return ac = action && dc = action
+}
+
+; Group policy that pins the lid action (HKLM, overrides the power plan for mains and battery).
+global LID_POLICY_KEY := "HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\5ca83367-6e45-459f-a27b-476b1d01c936"
+LidPolicyExists() {
+    try {
+        RegRead(LID_POLICY_KEY, "ACSettingIndex")
+        return true
+    }
+    try {
+        RegRead(LID_POLICY_KEY, "DCSettingIndex")
+        return true
+    }
+    return false
 }
 
 LidName(a) => a = 0 ? "Ничего не делать" : a = 1 ? "Сон" : a = 2 ? "Гибернация" : a = 3 ? "Выключить" : "?"
@@ -1073,11 +1087,29 @@ class Widget {
 
     static SetLid(a, *) {
         ok := LidWrite(a)
+        if (!ok && LidPolicyExists()) {
+            ; A group policy pins the lid action (it overrides the power plan). Remove it with admin rights, then write again.
+            Log("крышка: настройка закреплена политикой Windows")
+            if (MsgBox("Действие крышки закреплено политикой Windows, поэтому обычная настройка не действует.`n`n"
+                . "Снять это закрепление и поставить «" LidName(a) "»?`n`nWindows спросит разрешение администратора.", APP_TITLE, "YesNo Icon?") != "Yes") {
+                this.ReadLid(), this.Render()
+                return
+            }
+            cmd := 'reg delete "' LID_POLICY_KEY '" /f'
+                . ' & powercfg /setacvalueindex scheme_current sub_buttons lidaction ' a
+                . ' & powercfg /setdcvalueindex scheme_current sub_buttons lidaction ' a
+                . ' & powercfg /setactive scheme_current'
+            try RunWait('*RunAs "' A_ComSpec '" /c ' cmd, , "Hide")
+            Sleep(500)
+            ok := LidWrite(a)
+            Log("крышка: политика " (LidPolicyExists() ? "осталась" : "снята"))
+        }
         this.ReadLid()
         Log("крышка: " LidName(a) (ok ? "" : " — Windows не приняла настройку"))
         this.Render()
         if !ok {
-            MsgBox("Windows не приняла настройку «" LidName(a) "».", APP_TITLE, "Iconx")
+            MsgBox("Windows не приняла настройку «" LidName(a) "»."
+                . (LidPolicyExists() ? "`n`nЗакрепление политикой осталось (разрешение администратора не дали?)." : ""), APP_TITLE, "Iconx")
             return
         }
         if (a = 3 && this.fastOn)
