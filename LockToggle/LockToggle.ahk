@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.2"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.3"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -20,7 +20,7 @@ global SETTINGS_FILE := SETTINGS_DIR "\settings.ini"
 global DEFAULT_SLOTS := [60, 420, 1440]   ; timer buttons, minutes (1 h / 7 h / 24 h); each can be changed by right-click
 global MAX_SLOT_MIN := 30 * 1440
 global MAX_TR := 95
-global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4, BTN_LID := 5
+global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4, BTN_LID := 5, BTN_FAST := 6
 global TICKS_1601 := 504911232000000000
 ; ---- install / autostart / daily update (same in every widget) ----
 global REPO_RAW := "https://raw.githubusercontent.com/777rigaoffice777-hash/windows-widgets/main/"
@@ -643,7 +643,7 @@ Watchdog(cls) {
 class Widget {
     static gui := 0, hwnd := 0, sc := 1, W := 0, H := 0
     static isOn := true, hover := -1, pressed := -1, sliding := false, tracking := false
-    static hasLid := false, lidAC := -1, lidDC := -1, fastOn := false, fsSetting := false, fsPolicy := "", rLid := [0, 0, 0, 0]
+    static hasLid := false, lidAC := -1, lidDC := -1, fastOn := false, fsSetting := false, fsPolicy := "", rLid := [0, 0, 0, 0], rFast := [0, 0, 0, 0]
     static rMain := [0, 0, 0, 0], rHours := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], rSlider := [0, 0, 0, 0]
     static trackX0 := 0, trackX1 := 0
     static fMain := 0, fSub := 0, fBtn := 0, fVer := 0
@@ -659,7 +659,7 @@ class Widget {
             if (a = "--show-lid")      ; for testing on a PC without a lid
                 this.hasLid := true
         this.ReadLid()
-        this.W := RoundEven(272 * this.sc), this.H := RoundEven((134 + 32) * this.sc)   ; same width as the week calendar
+        this.W := RoundEven(272 * this.sc), this.H := RoundEven((134 + 32 + (this.hasLid ? 32 : 0)) * this.sc)   ; same width as the week calendar; laptops get a second row (fast startup)
         this.fMain := Gp.Font("Segoe UI Semibold", 15 * this.sc)
         this.fSub := Gp.Font("Segoe UI", 12 * this.sc)
         this.fBtn := Gp.Font("Segoe UI Semibold", 13 * this.sc)
@@ -962,6 +962,8 @@ class Widget {
         hit := this.HitTest(x, y)
         if (hit = BTN_LID)
             SetTimer(ObjBindMethod(this, "ShowLidMenu"), -1)
+        else if (hit = BTN_FAST)
+            SetTimer(ObjBindMethod(this, "ShowFastMenu"), -1)
         else if (hit >= 1 && hit <= 3)
             SetTimer(this.EditSlot.Bind(this, hit), -1)
         else
@@ -1077,12 +1079,20 @@ class Widget {
                 if (this.lidAC = it[1] && this.lidDC = it[1])
                     m.Check(it[2])
             }
-            m.Add()
-        }
-        this.AddFastItems(m, this.hasLid)
+        } else
+            this.AddFastItems(m, false)     ; PC without a lid: the top row is fast startup
         CoordMode("Menu", "Screen")
         WinGetPos(&wx, &wy, , , this.hwnd)
         m.Show(wx + this.rLid[1], wy + this.rLid[2] + this.rLid[4] + 2)
+    }
+
+    ; Laptops: the separate "Быстрый запуск" row
+    static ShowFastMenu() {
+        m := Menu()
+        this.AddFastItems(m, true)
+        CoordMode("Menu", "Screen")
+        WinGetPos(&wx, &wy, , , this.hwnd)
+        m.Show(wx + this.rFast[1], wy + this.rFast[2] + this.rFast[4] + 2)
     }
 
     static SetLid(a, *) {
@@ -1169,6 +1179,8 @@ class Widget {
     static HitTest(x, y) {
         if this.In(this.rLid, x, y)
             return BTN_LID
+        if this.In(this.rFast, x, y)
+            return BTN_FAST
         if this.In(this.rMain, x, y)
             return BTN_MAIN
         Loop 3
@@ -1242,6 +1254,9 @@ class Widget {
             if (was = BTN_LID) {
                 this.Render()
                 SetTimer(ObjBindMethod(this, "ShowLidMenu"), -1)
+            } else if (was = BTN_FAST) {
+                this.Render()
+                SetTimer(ObjBindMethod(this, "ShowFastMenu"), -1)
             } else if (was = BTN_MAIN) {
                 if this.isOn
                     this.DoOff(0)
@@ -1328,6 +1343,17 @@ class Widget {
         Gp.FillRounded(g, argb, bx, by, bw, bh, S(3))
     }
 
+    ; One "label: value ▾" row (lid action / fast startup); the value is the real Windows state.
+    static DrawRow(g, rl, btn, label, value, lw, btnA, fg, dim) {
+        S := this.S.Bind(this)
+        la := Min(255, btnA * 55 // 100 + (this.hover = btn ? 40 : 0) - (this.pressed = btn ? 40 : 0))
+        Gp.FillRounded(g, ARGBc(Max(la, 20), [70, 78, 92]), rl[1], rl[2], rl[3], rl[4], S(7))
+        Gp.DrawRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), 1, rl[1], rl[2], rl[3], rl[4], S(7))
+        this.Txt(g, label, this.fSub, dim, rl[1] + S(8), rl[2], lw, rl[4], 0)
+        this.Txt(g, value, this.fBtn, fg, rl[1] + S(6) + lw, rl[2], rl[3] - S(6) - lw - S(24), rl[4], 0)
+        this.Txt(g, "▾", this.fBtn, fg, rl[1] + rl[3] - S(24), rl[2], S(18), rl[4], 1)
+    }
+
     static Render() {
         if !this.hwnd
             return
@@ -1349,20 +1375,17 @@ class Widget {
         btnA := 110 + alpha * 145 // 255
 
         pad := S(8)
-        ; ---- top row: lid action on laptops, fast startup on PCs without a lid ----
-        top := pad
-        if true {
-            this.rLid := [pad, pad, W - 2 * pad, S(26)]
-            rl := this.rLid
-            la := Min(255, btnA * 55 // 100 + (this.hover = BTN_LID ? 40 : 0) - (this.pressed = BTN_LID ? 40 : 0))
-            Gp.FillRounded(g, ARGBc(Max(la, 20), [70, 78, 92]), rl[1], rl[2], rl[3], rl[4], S(7))
-            Gp.DrawRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), 1, rl[1], rl[2], rl[3], rl[4], S(7))
-            lw := this.hasLid ? S(58) : S(112)
-            this.Txt(g, this.hasLid ? "Крышка:" : "Быстрый запуск:", this.fSub, dim, rl[1] + S(8), rl[2], lw, rl[4], 0)
-            this.Txt(g, this.hasLid ? this.LidText() : this.FastText(), this.fBtn, fg, rl[1] + S(6) + lw, rl[2], rl[3] - S(6) - lw - S(24), rl[4], 0)
-            this.Txt(g, "▾", this.fBtn, fg, rl[1] + rl[3] - S(24), rl[2], S(18), rl[4], 1)
-            top := pad + rl[4] + S(6)
-        }
+        ; ---- top rows: laptops show "Крышка" and, below it, "Быстрый запуск"; PCs without a lid show only "Быстрый запуск" ----
+        this.rLid := [pad, pad, W - 2 * pad, S(26)]
+        this.DrawRow(g, this.rLid, BTN_LID, this.hasLid ? "Крышка:" : "Быстрый запуск:", this.hasLid ? this.LidText() : this.FastText(),
+            this.hasLid ? S(58) : S(112), btnA, fg, dim)
+        top := pad + this.rLid[4] + S(6)
+        if this.hasLid {
+            this.rFast := [pad, top, W - 2 * pad, S(26)]
+            this.DrawRow(g, this.rFast, BTN_FAST, "Быстрый запуск:", this.FastText(), S(112), btnA, fg, dim)
+            top += this.rFast[4] + S(6)
+        } else
+            this.rFast := [0, 0, 0, 0]
         ; ---- main button ----
         this.rMain := [pad, top, W - 2 * pad, S(54)]
         r := this.rMain
