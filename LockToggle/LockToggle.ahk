@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.1"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.2"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -308,6 +308,7 @@ class Updater {
         if MUTEX_HANDLE
             DllCall("CloseHandle", "Ptr", MUTEX_HANDLE)
         Reload()
+        return "updated"                             ; the new version is starting; the caller says nothing more
     }
 
     ; The arrow next to the version: check GitHub right now.
@@ -319,8 +320,10 @@ class Updater {
         Log("обновление вручную: проверяю GitHub")
         Widget.updBusy := true, Widget.Render()
         r := this.Check()                            ; when there is a newer version, it installs and restarts here
-        Widget.updBusy := false, Widget.Render()
         Log("обновление вручную: " r)
+        if (r = "updated")
+            return
+        Widget.updBusy := false, Widget.Render()
         if (r = "latest")
             TrayTip("Установлена последняя версия " APP_VER ".", APP_TITLE, "Iconi")
         else if (r = "offline")
