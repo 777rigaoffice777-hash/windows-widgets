@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "2.3"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.0"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -21,6 +21,14 @@ global DEFAULT_SLOTS := [60, 420, 1440]   ; timer buttons, minutes (1 h / 7 h / 
 global MAX_SLOT_MIN := 30 * 1440
 global MAX_TR := 95
 global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4, BTN_LID := 5, BTN_FAST := 6
+global BTN_UPD := 7, BTN_PREV := 8, BTN_NEXT := 9, BTN_TITLE := 10   ; update arrow; calendar: previous / next month, month title (= today)
+; ---- week calendar (built in since 3.0; the separate WeekCalendar widget is removed on start) ----
+global MONTHS := ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
+global MONTHS_GEN := ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+global DOW := ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+global DOW_LONG := ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+global OLD_CAL_TITLE := "Календарь недель", OLD_CAL_TASK := "WindowsWidgets WeekCalendar"
+global OLD_CAL_UNINST := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\WeekCalendar"
 global TICKS_1601 := 504911232000000000
 ; ---- install / autostart / daily update (same in every widget) ----
 global REPO_RAW := "https://raw.githubusercontent.com/777rigaoffice777-hash/windows-widgets/main/"
@@ -252,6 +260,7 @@ class Updater {
     }
 
     ; Downloads the widget from GitHub; installs it and restarts when the version there is newer.
+    ; Returns (only when nothing was installed): "offline" | "bad" | "latest".
     static Check(*) {
         tmp := A_Temp "\" APP_NAME "-update.ahk"
         try {
@@ -259,17 +268,17 @@ class Updater {
             Download(UPDATE_URL "?t=" A_TickCount, tmp)
             txt := FileRead(tmp, "UTF-8")
         } catch
-            return                                   ; no internet: next try in 10 minutes
+            return "offline"                         ; no internet: next try in 10 minutes
         Cfg.LastUpdateCheck := Integer(FormatTime(, "yyyyMMdd"))
         Cfg.Save()
         if (SubStr(txt, 1, 23) != "#Requires AutoHotkey v2"
             || !InStr(txt, 'APP_NAME := "' APP_NAME '"')
             || !RegExMatch(txt, 'APP_VER := "(\d+(?:\.\d+)*)"', &m))
-            return
+            return "bad"
         if (VerCompare(m[1], APP_VER) <= 0)
-            return
+            return "latest"
         if (RunWait('"' A_AhkPath '" /ErrorStdOut /validate "' tmp '"', , "Hide") != 0)
-            return                                   ; broken file on GitHub: keep the current version
+            return "bad"                             ; broken file on GitHub: keep the current version
         FileCopy(tmp, INSTALLED_SCRIPT, 1)
         try RegWrite(m[1], "REG_SZ", UNINST_KEY, "DisplayVersion")
         try {
@@ -279,6 +288,25 @@ class Updater {
         if MUTEX_HANDLE
             DllCall("CloseHandle", "Ptr", MUTEX_HANDLE)
         Reload()
+    }
+
+    ; The arrow next to the version: check GitHub right now.
+    static Manual(*) {
+        if (A_ScriptFullPath != INSTALLED_SCRIPT) {
+            MsgBox("Обновление работает только у установленного виджета.", APP_TITLE, "Icon!")
+            return
+        }
+        Log("обновление вручную: проверяю GitHub")
+        Widget.updBusy := true, Widget.Render()
+        r := this.Check()                            ; when there is a newer version, it installs and restarts here
+        Widget.updBusy := false, Widget.Render()
+        Log("обновление вручную: " r)
+        if (r = "latest")
+            TrayTip("Установлена последняя версия " APP_VER ".", APP_TITLE, "Iconi")
+        else if (r = "offline")
+            TrayTip("Нет связи с GitHub. Проверьте интернет и нажмите ещё раз.", APP_TITLE, "Icon!")
+        else
+            TrayTip("Файл на GitHub не прошёл проверку, оставлена версия " APP_VER ".", APP_TITLE, "Icon!")
     }
 
     ; Version we were just updated to ("" if none); the marker is removed.
@@ -359,6 +387,66 @@ class Cfg {
             f.Close()
         }
     }
+}
+
+; ======================= the old separate "Календарь недель" widget =======================
+; The calendar now lives in this widget. Removes the old one (window, logon task, Run key, uninstall entry, files)
+; and returns its last position [x, y] (or "" when it was not there).
+RetireOldCalendar() {
+    pos := "", found := false
+    cfgFile := A_AppData "\WeekCalendar\settings.ini"
+    if FileExist(cfgFile) {
+        x := "", y := ""
+        try {
+            Loop Parse FileRead(cfgFile), "`n", "`r" {
+                if RegExMatch(A_LoopField, "^X=(-?\d+)$", &m)
+                    x := Integer(m[1])
+                else if RegExMatch(A_LoopField, "^Y=(-?\d+)$", &m)
+                    y := Integer(m[1])
+            }
+        }
+        if (x != "" && y != "" && x != -2147483648)
+            pos := [x, y]
+    }
+    for h in WinGetList(OLD_CAL_TITLE " ahk_class AutoHotkeyGUI") {
+        try {
+            pid := WinGetPID(h)
+            ProcessClose(pid)
+            ProcessWaitClose(pid, 5)
+            found := true
+        }
+    }
+    try {
+        TaskFolder().DeleteTask(OLD_CAL_TASK, 0)
+        found := true
+    }
+    if (RegRead(RUN_KEY, "WeekCalendar", "") != "") {
+        try RegDelete(RUN_KEY, "WeekCalendar")
+        found := true
+    }
+    if (RegRead(OLD_CAL_UNINST, "DisplayName", "") != "") {
+        try RegDeleteKey(OLD_CAL_UNINST)
+        found := true
+    }
+    calDir := EnvGet("LOCALAPPDATA") "\Programs\WeekCalendar"
+    if DirExist(calDir) {
+        try DirDelete(calDir, true)
+        found := true
+    }
+    if DirExist(A_AppData "\WeekCalendar")
+        try DirDelete(A_AppData "\WeekCalendar", true)
+    if found
+        Log("старый виджет «Календарь недель» убран: календарь теперь встроен")
+    return pos
+}
+
+; ======================= dates (calendar) =======================
+CalToday() => FormatTime(A_Now, "yyyyMMdd")
+DowMon0(d) => Mod(Integer(FormatTime(d, "WDay")) + 5, 7)       ; Monday = 0
+AddDays(d, n) => FormatTime(DateAdd(d, n, "Days"), "yyyyMMdd")
+IsoWeek(d) {
+    th := AddDays(d, 3 - DowMon0(d))
+    return (Integer(FormatTime(th, "YDay")) - 1) // 7 + 1
 }
 
 ; ======================= time helpers (.NET ticks, UTC) =======================
@@ -452,6 +540,12 @@ class Gp {
         b := this.Brush(argb)
         DllCall("gdiplus\GdipFillEllipse", "Ptr", g, "Ptr", b, "Float", x, "Float", y, "Float", w, "Float", h)
         DllCall("gdiplus\GdipDeleteBrush", "Ptr", b)
+    }
+    static Lines(g, pen, pts) {
+        buf := Buffer(pts.Length * 4)
+        for i, v in pts
+            NumPut("Float", v, buf, (i - 1) * 4)
+        DllCall("gdiplus\GdipDrawLines", "Ptr", g, "Ptr", pen, "Ptr", buf, "Int", pts.Length // 2)
     }
     static Font(name, px) {
         fam := 0, f := 0
@@ -647,6 +741,12 @@ class Widget {
     static rMain := [0, 0, 0, 0], rHours := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], rSlider := [0, 0, 0, 0]
     static trackX0 := 0, trackX1 := 0
     static fMain := 0, fSub := 0, fBtn := 0, fVer := 0
+    static rUpd := [0, 0, 0, 0], updBusy := false
+    ; calendar (top part)
+    static CAL_H := 294                                ; height of the calendar part, 96-DPI pixels
+    static today := "", shownY := 0, shownM := 0
+    static rPrev := [0, 0, 0, 0], rNext := [0, 0, 0, 0], rTitle := [0, 0, 0, 0]
+    static fBig := 0, fMonth := 0, fDay := 0, fDayB := 0, fWeek := 0
 
     static S(v) => v * this.sc
 
@@ -659,11 +759,20 @@ class Widget {
             if (a = "--show-lid")      ; for testing on a PC without a lid
                 this.hasLid := true
         this.ReadLid()
-        this.W := RoundEven(272 * this.sc), this.H := RoundEven((134 + 32 + (this.hasLid ? 32 : 0)) * this.sc)   ; same width as the week calendar; laptops get a second row (fast startup)
+        oldCalPos := RetireOldCalendar()
+        this.today := CalToday()
+        this.shownY := Integer(SubStr(this.today, 1, 4)), this.shownM := Integer(SubStr(this.today, 5, 2))
+        ; calendar on top, then the lock part (laptops get a second row: fast startup)
+        this.W := RoundEven(272 * this.sc), this.H := RoundEven((this.CAL_H + 134 + 32 + (this.hasLid ? 32 : 0)) * this.sc)
         this.fMain := Gp.Font("Segoe UI Semibold", 15 * this.sc)
         this.fSub := Gp.Font("Segoe UI", 12 * this.sc)
         this.fBtn := Gp.Font("Segoe UI Semibold", 13 * this.sc)
         this.fVer := Gp.Font("Segoe UI", 10 * this.sc)
+        this.fBig := Gp.Font("Segoe UI Semibold", 20 * this.sc)
+        this.fMonth := Gp.Font("Segoe UI Semibold", 15 * this.sc)
+        this.fDay := Gp.Font("Segoe UI", 14 * this.sc)
+        this.fDayB := Gp.Font("Segoe UI Semibold", 14 * this.sc)
+        this.fWeek := Gp.Font("Segoe UI Semibold", 13 * this.sc)
 
         g := Gui("-Caption +ToolWindow +E0x80000 -DPIScale" (Cfg.TopMost ? " +AlwaysOnTop" : ""), APP_TITLE)
         this.gui := g, this.hwnd := g.Hwnd
@@ -690,6 +799,30 @@ class Widget {
             Cfg.Save()
             try FileAppend("1", SETTINGS_DIR "\lid-row.txt")
         }
+        ; 3.0: the first time with the built-in calendar, take the place of the old calendar (or grow upwards)
+        if !FileExist(SETTINGS_DIR "\calendar-merged.txt") {
+            if IsObject(oldCalPos)
+                x := oldCalPos[1], y := oldCalPos[2]
+            else if (Cfg.X != -2147483648)
+                y -= RoundEven(this.CAL_H * this.sc)
+            try {
+                DirCreate(SETTINGS_DIR)
+                FileAppend("1", SETTINGS_DIR "\calendar-merged.txt")
+            }
+        }
+        ; keep the (now taller) widget fully inside the work area of the screen it is on
+        mon := MonitorGetPrimary()
+        Loop MonitorGetCount() {
+            MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
+            if (x + 20 >= l && x + 20 < r && y + 20 >= t && y + 20 < b)
+                mon := A_Index
+        }
+        MonitorGetWorkArea(mon, &l, &t, &r, &b)
+        x := Max(l, Min(x, r - this.W)), y := Max(t, Min(y, b - this.H))
+        if (x != Cfg.X || y != Cfg.Y) {
+            Cfg.X := x, Cfg.Y := y
+            Cfg.Save()
+        }
         relocked := this.RelockIfRestarted(FileExist(SETTINGS_DIR "\updated.txt") != "")
         this.Check()
         g.Show("NA x" x " y" y " w" this.W " h" this.H)
@@ -706,6 +839,7 @@ class Widget {
         SetTimer(ObjBindMethod(this, "PromoteTrayIcon"), -60000)
 
         OnMessage(0x201, ObjBindMethod(this, "OnLDown"))
+        OnMessage(0x203, ObjBindMethod(this, "OnLDbl"))
         OnMessage(0x202, ObjBindMethod(this, "OnLUp"))
         OnMessage(0x200, ObjBindMethod(this, "OnMove"))
         OnMessage(0x2A3, ObjBindMethod(this, "OnLeave"))
@@ -721,6 +855,24 @@ class Widget {
     static Tick() {
         this.Check()
         this.ReadLid()
+        t := CalToday()                     ; new day: the calendar follows it when it showed the current month
+        if (t != this.today) {
+            if (this.shownY = Integer(SubStr(this.today, 1, 4)) && this.shownM = Integer(SubStr(this.today, 5, 2)))
+                this.shownY := Integer(SubStr(t, 1, 4)), this.shownM := Integer(SubStr(t, 5, 2))
+            this.today := t
+        }
+        this.Render()
+    }
+
+    ; ---------- calendar ----------
+    static AddMonths(n) {
+        m := this.shownY * 12 + (this.shownM - 1) + n
+        this.shownY := m // 12, this.shownM := Mod(m, 12) + 1
+        this.Render()
+    }
+    static GoToday() {
+        this.today := CalToday()
+        this.shownY := Integer(SubStr(this.today, 1, 4)), this.shownM := Integer(SubStr(this.today, 5, 2))
         this.Render()
     }
 
@@ -973,6 +1125,9 @@ class Widget {
 
     static ShowMenu() {
         m := Menu()
+        m.Add("Календарь: сегодня", (*) => this.GoToday())
+        m.Add("Проверить обновление (версия " APP_VER ")", (*) => SetTimer(ObjBindMethod(Updater, "Manual"), -1))
+        m.Add()
         m.Add("Включить блокировку сейчас", (*) => this.DoOn())
         m.Add("Снять блокировку без срока", (*) => this.DoOff(0))
         if this.isOn
@@ -1177,6 +1332,14 @@ class Widget {
     static In(r, x, y) => x >= r[1] && x < r[1] + r[3] && y >= r[2] && y < r[2] + r[4]
 
     static HitTest(x, y) {
+        if this.In(this.rPrev, x, y)
+            return BTN_PREV
+        if this.In(this.rNext, x, y)
+            return BTN_NEXT
+        if this.In(this.rTitle, x, y)
+            return BTN_TITLE
+        if this.In(this.rUpd, x, y)
+            return BTN_UPD
         if this.In(this.rLid, x, y)
             return BTN_LID
         if this.In(this.rFast, x, y)
@@ -1251,7 +1414,17 @@ class Widget {
         this.pressed := BTN_NONE
         DllCall("ReleaseCapture")
         if (was != BTN_NONE && this.HitTest(x, y) = was) {
-            if (was = BTN_LID) {
+            if (was = BTN_PREV)
+                this.AddMonths(-1)
+            else if (was = BTN_NEXT)
+                this.AddMonths(1)
+            else if (was = BTN_TITLE)
+                this.GoToday()
+            else if (was = BTN_UPD) {
+                this.Render()
+                if !this.updBusy
+                    SetTimer(ObjBindMethod(Updater, "Manual"), -1)
+            } else if (was = BTN_LID) {
                 this.Render()
                 SetTimer(ObjBindMethod(this, "ShowLidMenu"), -1)
             } else if (was = BTN_FAST) {
@@ -1310,7 +1483,29 @@ class Widget {
             delta -= 0x10000
         if (wParam & 0x8)   ; MK_CONTROL
             this.SetTransparency(Cfg.Transparency + (delta > 0 ? -5 : 5))
+        else {              ; the wheel over the calendar turns the months
+            MouseGetPos(&mx, &my)
+            WinGetPos(&wx, &wy, , , this.hwnd)
+            if (my - wy < this.S(this.CAL_H))
+                this.AddMonths(delta > 0 ? -1 : 1)
+        }
         return 0
+    }
+
+    ; A fast second click arrives as a double-click: on the month arrows it turns another month,
+    ; on an empty spot of the calendar it goes back to today. Elsewhere: Windows default.
+    static OnLDbl(wParam, lParam, msg, hwnd) {
+        if (hwnd != this.hwnd)
+            return
+        this.XY(lParam, &x, &y)
+        hit := this.HitTest(x, y)
+        if (hit = BTN_PREV)
+            return (this.AddMonths(-1), 0)
+        if (hit = BTN_NEXT)
+            return (this.AddMonths(1), 0)
+        if (y < this.S(this.CAL_H) && hit = BTN_NONE)
+            return (this.GoToday(), 0)
+        return this.OnLDown(wParam, lParam, msg, hwnd)
     }
 
     static OnSetCursor(wParam, lParam, msg, hwnd) {
@@ -1341,6 +1536,113 @@ class Widget {
         Gp.Line(g, p, sx, top + sw / 2, sx, closed ? by : by - S(4))
         DllCall("gdiplus\GdipDeletePen", "Ptr", p)
         Gp.FillRounded(g, argb, bx, by, bw, bh, S(3))
+    }
+
+    static TextWidth(g, s, font) {
+        rc := Buffer(16, 0), out := Buffer(16, 0)
+        NumPut("Float", 1000, "Float", 100, rc, 8)
+        DllCall("gdiplus\GdipMeasureString", "Ptr", g, "WStr", s, "Int", -1, "Ptr", font, "Ptr", rc, "Ptr", 0, "Ptr", out, "Ptr", 0, "Ptr", 0)
+        return NumGet(out, 8, "Float")
+    }
+
+    ; Circular arrow (refresh) inside r; a soft round backdrop while the mouse is over it.
+    static DrawUpdateArrow(g, r, color, hot, btnA) {
+        S := this.S.Bind(this)
+        cx := r[1] + r[3] / 2, cy := r[2] + r[4] / 2
+        if hot
+            Gp.FillEllipse(g, ARGB(Min(255, btnA // 2), 255, 255, 255), r[1], r[2], r[3], r[4])
+        rad := S(5)
+        p := Gp.Pen(color, S(1.6), true)
+        Gp.Arc(g, p, cx - rad, cy - rad, 2 * rad, 2 * rad, -60, 290)
+        DllCall("gdiplus\GdipDeletePen", "Ptr", p)
+        ; arrow head at the end of the arc (angle 230 deg)
+        a := 230 * 3.14159265 / 180
+        ex := cx + rad * Cos(a), ey := cy + rad * Sin(a)
+        hs := S(3.2)
+        b := Gp.Brush(color), pts := Buffer(24)
+        NumPut("Float", ex - hs, "Float", ey - hs * 0.2, "Float", ex + hs * 0.6, "Float", ey - hs * 1.2, "Float", ex + hs * 0.4, "Float", ey + hs * 0.9, pts)
+        DllCall("gdiplus\GdipFillPolygon", "Ptr", g, "Ptr", b, "Ptr", pts, "Int", 3, "Int", 0)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", b)
+    }
+
+    static Chevron(g, r, dir, color) {
+        S := this.S.Bind(this)
+        cx := r[1] + r[3] / 2, cy := r[2] + r[4] / 2, a := S(4.5)
+        pts := [cx - dir * a * 0.5, cy - a, cx + dir * a * 0.5, cy, cx - dir * a * 0.5, cy + a]
+        sh := Gp.Pen(ARGB(110, 0, 0, 0), S(2.4), true)
+        o := S(1)
+        Gp.Lines(g, sh, [pts[1] + o, pts[2] + o, pts[3] + o, pts[4] + o, pts[5] + o, pts[6] + o])
+        DllCall("gdiplus\GdipDeletePen", "Ptr", sh)
+        p := Gp.Pen(color, S(2.2), true)
+        Gp.Lines(g, p, pts)
+        DllCall("gdiplus\GdipDeletePen", "Ptr", p)
+    }
+
+    ; The week calendar (1:1 port of the old WeekCalendar widget), drawn in the top CAL_H pixels.
+    static DrawCalendar(g, W, btnA) {
+        S := this.S.Bind(this)
+        fg := ARGB(255, 240, 242, 246), dimRGB := [120, 126, 138], dim := ARGB(255, 120, 126, 138)
+        weekend := ARGB(255, 255, 140, 140), accent := ARGB(255, 110, 168, 255), accentFill := ARGB(255, 62, 120, 235)
+        tdy := this.today
+
+        pad := S(14), y := S(10)
+        this.Txt(g, "Неделя " IsoWeek(tdy), this.fBig, fg, pad, y, W - 2 * pad, S(34), 0)
+        this.Txt(g, SubStr(tdy, 1, 4), this.fSub, dim, pad, y, W - 2 * pad, S(34), 2)
+        y += S(36)
+
+        rowH := S(26)
+        this.rPrev := [pad - S(4), y, S(28), rowH]
+        this.rNext := [W - pad - S(24), y, S(28), rowH]
+        this.rTitle := [pad + S(28), y, W - 2 * pad - S(56), rowH]
+        for btn, rr in Map(BTN_PREV, this.rPrev, BTN_NEXT, this.rNext)
+            if (this.hover = btn)
+                Gp.FillRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), rr[1], rr[2], rr[3], rr[4], S(6))
+        this.Chevron(g, this.rPrev, -1, fg)
+        this.Chevron(g, this.rNext, 1, fg)
+        t := this.rTitle
+        this.Txt(g, MONTHS[this.shownM] " " this.shownY, this.fMonth, this.hover = BTN_TITLE ? ARGB(255, 140, 190, 255) : fg, t[1], t[2], t[3], t[4], 1)
+        y += rowH + S(6)
+
+        weekColW := S(36)
+        cellW := (W - 2 * pad - weekColW) / 7
+        cellH := S(27)
+        gx := pad + weekColW
+        this.Txt(g, "Нед", this.fSub, accent, pad, y, weekColW, S(20), 1)
+        Loop 7 {
+            i := A_Index - 1
+            this.Txt(g, DOW[A_Index], this.fSub, i >= 5 ? weekend : dim, gx + i * cellW, y, cellW, S(20), 1)
+        }
+        y += S(22)
+
+        first := Format("{:04}{:02}01", this.shownY, this.shownM)
+        d := AddDays(first, -DowMon0(first))
+        Loop 6 {
+            ry := y + (A_Index - 1) * cellH
+            monday := d
+            curWeek := tdy >= monday && tdy < AddDays(monday, 7)
+            if curWeek
+                Gp.FillRounded(g, ARGB(40, 255, 255, 255), pad - S(4), ry + S(1), W - 2 * pad + S(8), cellH - S(2), S(7))
+            this.Txt(g, IsoWeek(monday), this.fWeek, curWeek ? fg : accent, pad, ry, weekColW, cellH, 1)
+            Loop 7 {
+                i := A_Index - 1
+                cx := gx + i * cellW
+                inMonth := Integer(SubStr(d, 5, 2)) = this.shownM
+                isToday := d = tdy
+                c := !inMonth ? ARGB(90, dimRGB[1], dimRGB[2], dimRGB[3]) : (i >= 5 ? weekend : fg)
+                if isToday {
+                    sz := Min(cellW, cellH) - S(3)
+                    Gp.FillEllipse(g, accentFill, cx + (cellW - sz) / 2, ry + (cellH - sz) / 2, sz, sz)
+                    c := ARGB(255, 255, 255, 255)
+                }
+                this.Txt(g, Integer(SubStr(d, 7, 2)), isToday ? this.fDayB : this.fDay, c, cx, ry, cellW, cellH, 1)
+                d := AddDays(d, 1)
+            }
+        }
+        y += 6 * cellH + S(4)
+
+        line := DOW_LONG[DowMon0(tdy) + 1] ", " Integer(SubStr(tdy, 7, 2)) " " MONTHS_GEN[Integer(SubStr(tdy, 5, 2))]
+        line := StrUpper(SubStr(line, 1, 1)) SubStr(line, 2)
+        this.Txt(g, line, this.fSub, dim, pad, y, W - 2 * pad, S(28), 1)
     }
 
     ; One "label: value ▾" row (lid action / fast startup); the value is the real Windows state.
@@ -1374,12 +1676,20 @@ class Widget {
         Gp.DrawRounded(g, ARGB(Min(255, alpha // 2 + 20), 255, 255, 255), 1, 0.5, 0.5, W - 1, H - 1, S(12))
         btnA := 110 + alpha * 145 // 255
 
+        ; ---- week calendar (top part) ----
+        calH := S(this.CAL_H)
+        this.DrawCalendar(g, W, btnA)
+        sepA := Min(255, alpha // 3 + 25)
+        ps := Gp.Pen(ARGB(sepA, 255, 255, 255), 1)
+        Gp.Line(g, ps, S(14), calH - S(3), W - S(14), calH - S(3))
+        DllCall("gdiplus\GdipDeletePen", "Ptr", ps)
+
         pad := S(8)
-        ; ---- top rows: laptops show "Крышка" and, below it, "Быстрый запуск"; PCs without a lid show only "Быстрый запуск" ----
-        this.rLid := [pad, pad, W - 2 * pad, S(26)]
+        ; ---- lid / fast startup rows: laptops show "Крышка" and, below it, "Быстрый запуск"; PCs without a lid show only "Быстрый запуск" ----
+        this.rLid := [pad, calH + pad, W - 2 * pad, S(26)]
         this.DrawRow(g, this.rLid, BTN_LID, this.hasLid ? "Крышка:" : "Быстрый запуск:", this.hasLid ? this.LidText() : this.FastText(),
             this.hasLid ? S(58) : S(112), btnA, fg, dim)
-        top := pad + this.rLid[4] + S(6)
+        top := this.rLid[2] + this.rLid[4] + S(6)
         if this.hasLid {
             this.rFast := [pad, top, W - 2 * pad, S(26)]
             this.DrawRow(g, this.rFast, BTN_FAST, "Быстрый запуск:", this.FastText(), S(112), btnA, fg, dim)
@@ -1414,9 +1724,15 @@ class Widget {
 
         ; ---- timer buttons ----
         ry := r[2] + r[4] + S(6), rh := S(32)
-        labelW := S(68)
+        labelW := S(76)
         this.Txt(g, "Снять на:", this.fSub, fg, pad + S(2), ry + S(1), labelW, S(17), 0)
-        this.Txt(g, "версия " APP_VER, this.fVer, dim, pad + S(2), ry + S(17), labelW, S(14), 0)   ; updates itself with the widget
+        verTxt := "версия " APP_VER                        ; updates itself with the widget
+        this.Txt(g, verTxt, this.fVer, dim, pad + S(2), ry + S(17), labelW, S(14), 0)
+        ; the update arrow right after the version text: check GitHub now
+        vw := this.TextWidth(g, verTxt, this.fVer)
+        this.rUpd := [pad + S(2) + vw, ry + S(15), S(18), S(18)]
+        this.DrawUpdateArrow(g, this.rUpd, this.updBusy ? dim : (this.hover = BTN_UPD ? ARGB(255, 140, 190, 255) : fg),
+            this.hover = BTN_UPD || this.pressed = BTN_UPD, btnA)
         gap := S(6)
         bw := (W - 2 * pad - labelW - 2 * gap) / 3
         Loop 3 {
