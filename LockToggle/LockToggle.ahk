@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.0"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.1"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -33,6 +33,10 @@ global TICKS_1601 := 504911232000000000
 ; ---- install / autostart / daily update (same in every widget) ----
 global REPO_RAW := "https://raw.githubusercontent.com/777rigaoffice777-hash/windows-widgets/main/"
 global UPDATE_URL := REPO_RAW APP_NAME "/" APP_NAME ".ahk"
+; raw.githubusercontent.com keeps serving the old file for ~5 min after a push (its cache ignores "?t="), so the updater
+; first asks the GitHub API for the newest commit and downloads the file of exactly that commit (always fresh).
+global REPO_RAW_BASE := "https://raw.githubusercontent.com/777rigaoffice777-hash/windows-widgets/"
+global REPO_API_HEAD := "https://api.github.com/repos/777rigaoffice777-hash/windows-widgets/commits/main"
 global TASK_NAME := "WindowsWidgets " APP_NAME
 global UPDATE_HOUR := 8            ; check GitHub once a day, from 08:00 (or at the first start after 08:00)
 global MUTEX_HANDLE := 0
@@ -261,11 +265,27 @@ class Updater {
 
     ; Downloads the widget from GitHub; installs it and restarts when the version there is newer.
     ; Returns (only when nothing was installed): "offline" | "bad" | "latest".
+    ; Address of the newest file: pinned to the newest commit when the GitHub API answers, else the branch address.
+    static LatestUrl() {
+        try {
+            r := ComObject("WinHttp.WinHttpRequest.5.1")
+            r.SetTimeouts(5000, 5000, 5000, 10000)
+            r.Open("GET", REPO_API_HEAD, false)
+            r.SetRequestHeader("Accept", "application/vnd.github.sha")
+            r.SetRequestHeader("User-Agent", "windows-widgets")
+            r.Send()
+            sha := Trim(r.ResponseText)
+            if (r.Status = 200 && RegExMatch(sha, "^[0-9a-f]{40}$"))
+                return REPO_RAW_BASE sha "/" APP_NAME "/" APP_NAME ".ahk"
+        }
+        return UPDATE_URL "?t=" A_TickCount
+    }
+
     static Check(*) {
         tmp := A_Temp "\" APP_NAME "-update.ahk"
         try {
             try FileDelete(tmp)
-            Download(UPDATE_URL "?t=" A_TickCount, tmp)
+            Download(this.LatestUrl(), tmp)
             txt := FileRead(tmp, "UTF-8")
         } catch
             return "offline"                         ; no internet: next try in 10 minutes
