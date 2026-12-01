@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.3"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.4"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -675,6 +675,17 @@ LidPolicyExists() {
     return false
 }
 
+ActiveSchemeGuid() {
+    p := 0, s := ""
+    if (DllCall("powrprof\PowerGetActiveScheme", "Ptr", 0, "Ptr*", &p, "UInt") = 0) {
+        gs := Buffer(80, 0)
+        DllCall("ole32\StringFromGUID2", "Ptr", p, "Ptr", gs, "Int", 40)
+        s := Trim(StrGet(gs), "{}")
+        DllCall("LocalFree", "Ptr", p)
+    }
+    return StrLower(s)
+}
+
 LidName(a) => a = 0 ? "Ничего не делать" : a = 1 ? "Сон" : a = 2 ? "Гибернация" : a = 3 ? "Выключить" : "?"
 ; ======================= log, safe start, watchdog (same block in every widget) =======================
 ; The log (%APPDATA%\<Name>\log.txt) shows what happened at startup on a computer we cannot look at.
@@ -1298,22 +1309,31 @@ class Widget {
 
     static SetLid(a, *) {
         ok := LidWrite(a)
-        if (!ok && LidPolicyExists()) {
-            ; A group policy pins the lid action (it overrides the power plan). Remove it with admin rights, then write again.
-            Log("крышка: настройка закреплена политикой Windows")
+        if !ok {
+            ; A group policy pins the lid action (it overrides the power plan). Even after its key is removed, the power service
+            ; keeps the pin in memory until the next restart and refuses normal writes ("group policy overrides" - seen 01.12.2026).
+            ; So, with admin rights: remove the policy key and write the value straight into the power plan in the registry.
+            pol := LidPolicyExists()
+            Log("крышка: обычная запись не прошла" (pol ? ", есть закрепление политикой" : ", закрепление в памяти Windows до перезагрузки"))
             if (MsgBox("Действие крышки закреплено политикой Windows, поэтому обычная настройка не действует.`n`n"
-                . "Снять это закрепление и поставить «" LidName(a) "»?`n`nWindows спросит разрешение администратора.", APP_TITLE, "YesNo Icon?") != "Yes") {
+                . "Снять закрепление и записать «" LidName(a) "» напрямую?`n`nWindows спросит разрешение администратора. "
+                . "Если Windows ещё помнит старое закрепление, новое действие заработает после перезагрузки.", APP_TITLE, "YesNo Icon?") != "Yes") {
                 this.ReadLid(), this.Render()
                 return
             }
-            cmd := 'reg delete "' LID_POLICY_KEY '" /f'
-                . ' & powercfg /setacvalueindex scheme_current sub_buttons lidaction ' a
-                . ' & powercfg /setdcvalueindex scheme_current sub_buttons lidaction ' a
+            key := "HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\" ActiveSchemeGuid()
+                . "\4f971e89-eebd-4455-a8de-9e59040e7347\5ca83367-6e45-459f-a27b-476b1d01c936"
+            cmd := (pol ? 'reg delete "' LID_POLICY_KEY '" /f & ' : "")
+                . 'reg add "' key '" /v ACSettingIndex /t REG_DWORD /d ' a ' /f'
+                . ' & reg add "' key '" /v DCSettingIndex /t REG_DWORD /d ' a ' /f'
                 . ' & powercfg /setactive scheme_current'
             try RunWait('*RunAs "' A_ComSpec '" /c ' cmd, , "Hide")
             Sleep(500)
-            ok := LidWrite(a)
-            Log("крышка: политика " (LidPolicyExists() ? "осталась" : "снята"))
+            LidRead(&ac, &dc)
+            ok := ac = a && dc = a
+            Log("крышка: прямая запись " (ok ? "прошла" : "не прошла") ", политика " (LidPolicyExists() ? "осталась" : "снята"))
+            if ok
+                TrayTip("Крышка: «" LidName(a) "» записано. Если Windows ещё помнит старое закрепление, заработает после перезагрузки.", APP_TITLE, "Iconi")
         }
         this.ReadLid()
         Log("крышка: " LidName(a) (ok ? "" : " — Windows не приняла настройку"))
