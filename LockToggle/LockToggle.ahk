@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.2"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.3"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -607,6 +607,12 @@ LidGuid(s) {
     return g
 }
 
+PowerOnBattery() {
+    sps := Buffer(12, 0)    ; SYSTEM_POWER_STATUS: 1st byte ACLineStatus (0 = battery)
+    DllCall("GetSystemPowerStatus", "Ptr", sps)
+    return NumGet(sps, 0, "UChar") = 0
+}
+
 LidPresent() {
     caps := Buffer(128, 0)    ; SYSTEM_POWER_CAPABILITIES: 3rd byte = LidPresent
     if (DllCall("powrprof\CallNtPowerInformation", "Int", 4, "Ptr", 0, "UInt", 0, "Ptr", caps, "UInt", caps.Size, "UInt") != 0)
@@ -870,6 +876,8 @@ class Widget {
         OnMessage(0x205, ObjBindMethod(this, "OnRUp"))
         OnMessage(0x20, ObjBindMethod(this, "OnSetCursor"))
         OnMessage(0x218, ObjBindMethod(this, "OnSystemChange"))   ; WM_POWERBROADCAST
+        if this.hasLid      ; lid close/open notifications (logged; Windows also sends the current state right away)
+            DllCall("RegisterPowerSettingNotification", "Ptr", this.hwnd, "Ptr", LidGuid("{BA3E0F4D-B817-4094-A2D1-D56379E6A0F3}"), "UInt", 0, "Ptr")
         OnMessage(0x1E, ObjBindMethod(this, "OnSystemChange"))    ; WM_TIMECHANGE
         OnMessage(0x7E, ObjBindMethod(this, "OnSystemChange"))    ; WM_DISPLAYCHANGE
         SetTimer(ObjBindMethod(this, "Tick"), 5000)
@@ -900,6 +908,19 @@ class Widget {
     }
 
     static OnSystemChange(wParam, lParam, msg, hwnd) {
+        ; WM_POWERBROADCAST / PBT_POWERSETTINGCHANGE for the lid switch: write every close/open to the log,
+        ; so we can see later whether Windows noticed the lid when the action did not happen
+        if (msg = 0x218 && wParam = 0x8013 && lParam) {
+            gs := Buffer(80, 0)
+            DllCall("ole32\StringFromGUID2", "Ptr", lParam, "Ptr", gs, "Int", 40)
+            if (StrGet(gs) = "{BA3E0F4D-B817-4094-A2D1-D56379E6A0F3}") {
+                open := NumGet(lParam, 20, "UInt")
+                this.ReadLid()
+                Log("крышка " (open ? "открыта" : "ЗАКРЫТА") " (действие: сеть " LidName(this.lidAC) ", батарея " LidName(this.lidDC)
+                    . ", питание " (PowerOnBattery() ? "батарея" : "сеть") ")")
+                return 1
+            }
+        }
         SetTimer(ObjBindMethod(this, "Tick"), -200)
     }
 
@@ -940,6 +961,8 @@ class Widget {
     ; A restart of the widget itself (daily update, «Закрыть» and start again) keeps the lock as it was.
     static RelockIfRestarted(justUpdated := false) {
         if (!Cfg.RelockAfterBoot || LockIsOn() || this.SameBoot(Cfg.OffBoot))
+            return false
+        if (this.hasLid && this.lidAC = 0 && this.lidDC = 0)    ; lid = "Ничего не делать": the lock stays off (Jan, 01.12.2026)
             return false
         if (justUpdated && Cfg.OffBoot = 0) {     ; switched off by an older version (no stamp) and just updated: same session
             Cfg.OffBoot := this.BootStamp()
@@ -1299,6 +1322,12 @@ class Widget {
             MsgBox("Windows не приняла настройку «" LidName(a) "»."
                 . (LidPolicyExists() ? "`n`nЗакрепление политикой осталось (разрешение администратора не дали?)." : ""), APP_TITLE, "Iconx")
             return
+        }
+        if (a = 0) {          ; "Ничего не делать": the laptop keeps working with the lid closed, so the lock goes off without a time limit
+            if this.isOn || Cfg.OffUntilUtc > 0
+                this.DoOff(0)
+            Log("крышка «Ничего не делать»: блокировка снята без срока")
+            TrayTip("Крышка: «Ничего не делать». Блокировка снята без срока.", APP_TITLE, "Iconi")
         }
         if (a = 3 && this.fastOn)
             this.ToggleFastStartup()
