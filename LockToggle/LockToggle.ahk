@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.4"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.5"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -365,6 +365,7 @@ class Cfg {
     static OffUntilUtc := 0, OffSlot := 0, LastUpdateCheck := 0, TrayPromoted := 0
     static OffBoot := 0            ; boot stamp (UTC yyyyMMddHHmm) of the Windows session in which the lock was switched off
     static RelockAfterBoot := 1    ; after a restart the lock always comes back on
+    static LidTaskAsked := 0       ; version of the lid task we already offered at start (asked once per version)
     static Slots := [DEFAULT_SLOTS[1], DEFAULT_SLOTS[2], DEFAULT_SLOTS[3]]
 
     static Load() {
@@ -389,6 +390,7 @@ class Cfg {
                     case "TrayPromoted": this.TrayPromoted := Integer(v)
                     case "OffBoot": this.OffBoot := Integer(v)
                     case "RelockAfterBoot": this.RelockAfterBoot := Integer(v)
+                    case "LidTaskAsked": this.LidTaskAsked := Integer(v)
                     case "Slot1", "Slot2", "Slot3":
                         n := Integer(v)
                         if (n >= 1 && n <= MAX_SLOT_MIN)
@@ -406,7 +408,8 @@ class Cfg {
                 . "`r`nOffUntilUtc=" this.OffUntilUtc "`r`nOffSlot=" this.OffSlot
                 . "`r`nSlot1=" this.Slots[1] "`r`nSlot2=" this.Slots[2] "`r`nSlot3=" this.Slots[3]
                 . "`r`nLastUpdateCheck=" this.LastUpdateCheck "`r`nTrayPromoted=" this.TrayPromoted
-                . "`r`nOffBoot=" this.OffBoot "`r`nRelockAfterBoot=" this.RelockAfterBoot "`r`n")
+                . "`r`nOffBoot=" this.OffBoot "`r`nRelockAfterBoot=" this.RelockAfterBoot
+                . "`r`nLidTaskAsked=" this.LidTaskAsked "`r`n")
             f.Close()
         }
     }
@@ -687,6 +690,217 @@ ActiveSchemeGuid() {
 }
 
 LidName(a) => a = 0 ? "Ничего не делать" : a = 1 ? "Сон" : a = 2 ? "Гибернация" : a = 3 ? "Выключить" : "?"
+
+; ---- lid "Выключить полностью" must shut down always (3.5) ----
+; Windows carries out the lid action only while the screen is on. When the screen has already gone off by itself
+; (idle timeout on battery, 30 s on the lock screen, right after unplugging), closing the lid leaves the laptop in
+; Modern Standby (S0) - for hours, with everything in memory (seen on two laptops, Oct-Dec 2026). Two guards:
+; 1) a system task (runs as SYSTEM, installed once - Windows asks for admin rights): when Windows enters standby with
+;    the lid closed and the lid action is "shut down", it shuts the laptop down. It reads the lid action itself,
+;    so "Сон" / "Ничего не делать" chosen in the widget keep working.
+; 2) the widget itself: it hears the lid close; if the action is "shut down" and Windows has not shut down
+;    LID_GRACE_MS later while awake, it shuts down (no admin rights needed).
+global LIDTASK_NAME := "WindowsWidgets LidShutdown", LIDTASK_VER := 1
+global LIDTASK_SCRIPT := EnvGet("ProgramFiles") "\WindowsWidgets\lid-shutdown.ps1"
+global LIDTASK_LOG := EnvGet("ProgramData") "\WindowsWidgets\lid-shutdown.log"
+global LID_GRACE_MS := 6000
+
+; The task is in place: its script (current version) and the task itself. The task is readable by every user;
+; "access denied" (an older or hand-made install) also means it is there.
+LidTaskOk() {
+    try {
+        if !(RegExMatch(FileRead(LIDTASK_SCRIPT, "UTF-8"), "m)^\s*# windows-widgets lid-shutdown v(\d+)", &m) && Integer(m[1]) >= LIDTASK_VER)
+            return false
+    } catch
+        return false
+    try {
+        TaskFolder().GetTask(LIDTASK_NAME)
+        return true
+    } catch as e
+        return InStr(e.Message, "80070005") > 0
+}
+
+WriteUtf8Bom(path, txt) {        ; Windows PowerShell 5.1 reads Russian text right only with the BOM
+    f := FileOpen(path, "w", "UTF-8")
+    f.Write(txt)
+    f.Close()
+}
+
+; Installs (or updates) the task; Windows asks for admin rights. True when it is in place afterwards.
+LidTaskInstall() {
+    tmp := A_Temp "\LockToggle-lidtask"
+    try DirDelete(tmp, true)
+    try {
+        DirCreate(tmp)
+        WriteUtf8Bom(tmp "\lid-shutdown.ps1", LidTaskScript())
+        WriteUtf8Bom(tmp "\lid-task.xml", LidTaskXml())
+        WriteUtf8Bom(tmp "\install.ps1", LidTaskInstaller())
+    } catch as e {
+        Log("задача крышки: не смог подготовить файлы: " e.Message)
+        return false
+    }
+    Log("задача крышки: ставлю, Windows спрашивает разрешение администратора")
+    try RunWait('*RunAs "' EnvGet("SystemRoot") '\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' tmp '\install.ps1"', , "Hide")
+    catch
+        Log("задача крышки: разрешение администратора не дали")
+    r := ""
+    try r := Trim(FileRead(tmp "\result.txt", "UTF-8"), " `t`r`n")
+    try DirDelete(tmp, true)
+    ok := LidTaskOk()
+    Log("задача крышки: " (ok ? "поставлена" : "НЕ поставлена") (r != "" && r != "ok" ? " (" r ")" : ""))
+    return ok
+}
+
+; Asks and installs. reason goes to the log.
+LidTaskOffer(reason) {
+    if LidTaskOk()
+        return true
+    r := MsgBox("Крышка: «Выключить полностью».`n`n"
+        . "Windows выключает ноутбук по крышке, только пока экран включён. Если экран уже успел погаснуть сам, "
+        . "ноутбук с закрытой крышкой остаётся в ждущем режиме, иногда на часы.`n`n"
+        . "Поставить защиту, чтобы закрытая крышка выключала ноутбук всегда?`n"
+        . "Windows один раз спросит разрешение администратора.", APP_TITLE, "YesNo Icon?")
+    if (r != "Yes") {
+        Log("задача крышки: «Нет» (" reason ")")
+        return false
+    }
+    ok := LidTaskInstall()
+    if ok
+        TrayTip("Защита крышки поставлена: закрытая крышка выключает ноутбук всегда.", APP_TITLE, "Iconi")
+    else
+        TrayTip("Защита крышки не поставлена. Ещё раз: строка «Крышка» → «Выключить полностью».", APP_TITLE, "Icon!")
+    return ok
+}
+
+; The script the task runs (as SYSTEM). The first line is the version the widget checks.
+LidTaskScript() {
+    return "
+    (
+    # windows-widgets lid-shutdown v1
+    # Started by the task 'WindowsWidgets LidShutdown' (SYSTEM) when Windows enters standby with the lid closed.
+    # Windows runs the lid action only while the screen is on; when the screen had already gone off by itself,
+    # a closed lid leaves the laptop in standby. If the lid action is 'shut down' (3; widget: Выключить полностью),
+    # shut down fully. Any other lid action: do nothing. Installed by the widget from github.com/777rigaoffice777-hash/windows-widgets
+    param([switch]$DryRun)
+    $logDir = Join-Path $env:ProgramData 'WindowsWidgets'
+    $log = Join-Path $logDir 'lid-shutdown.log'
+    function Write-Log($m) {
+        try {
+            New-Item -ItemType Directory -Force $logDir | Out-Null
+            Add-Content -Path $log -Value ('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $m) -Encoding UTF8
+        } catch {}
+    }
+    $sub = '4f971e89-eebd-4455-a8de-9e59040e7347'
+    $lid = '5ca83367-6e45-459f-a27b-476b1d01c936'
+    # power source: true = mains, false = battery, null = unknown
+    $onAC = $null
+    try { $onAC = [bool](Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction Stop | Select-Object -First 1).PowerOnline } catch {}
+    # lid action: a group policy wins over the power plan; otherwise the active plan (the widget writes it there)
+    $ac = $null; $dc = $null
+    $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Power\PowerSettings\' + $lid
+    if (Test-Path $pol) { $p = Get-ItemProperty $pol; $ac = $p.ACSettingIndex; $dc = $p.DCSettingIndex }
+    if ($null -eq $ac -or $null -eq $dc) {
+        $q = powercfg /qh scheme_current $sub $lid | Out-String
+        $v = @([regex]::Matches($q, ':\s*0x([0-9a-fA-F]+)') | ForEach-Object { [Convert]::ToInt32($_.Groups[1].Value, 16) })
+        if ($v.Count -ge 2) {
+            if ($null -eq $ac) { $ac = $v[0] }
+            if ($null -eq $dc) { $dc = $v[1] }
+        }
+    }
+    if ($onAC -eq $true) { $act = $ac; $src = 'сеть' }
+    elseif ($onAC -eq $false) { $act = $dc; $src = 'батарея' }
+    else { $act = $(if ($ac -eq 3 -or $dc -eq 3) { 3 } else { $ac }); $src = 'питание не определено' }
+    $names = @{ 0 = 'Ничего не делать'; 1 = 'Сон'; 2 = 'Гибернация'; 3 = 'Выключить' }
+    $name = if ($null -ne $act -and $names.ContainsKey([int]$act)) { $names[[int]$act] } else { 'неизвестно: ' + $act }
+    if ($act -ne 3) {
+        Write-Log ('крышка закрыта, ждущий режим; действие крышки ' + $name + ' (' + $src + ') - не выключаю')
+        exit 0
+    }
+    if ($DryRun) {
+        Write-Log ('ПРОВЕРКА: действие крышки ' + $name + ' (' + $src + ') - ноутбук был бы выключен')
+        exit 0
+    }
+    Write-Log ('крышка закрыта, ждущий режим; действие ' + $name + ' (' + $src + ') - выключаю полностью')
+    & (Join-Path $env:SystemRoot 'System32\shutdown.exe') /s /f /t 0
+    if ($LASTEXITCODE -ne 0) {
+        Write-Log ('shutdown.exe вернул ' + $LASTEXITCODE + ' - выключаю через Stop-Computer')
+        Stop-Computer -Force
+    }
+    )"
+}
+
+; Trigger: Kernel-Power 506 "entering Modern Standby" with the lid closed, for any reason.
+LidTaskXml() {
+    return "
+    (
+    <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+      <RegistrationInfo>
+        <Description>windows-widgets: the lid is closed while the screen is already off - Windows leaves the laptop in standby. If the lid action is Shut down (widget: Выключить полностью), shut down fully.</Description>
+      </RegistrationInfo>
+      <Triggers>
+        <EventTrigger>
+          <Enabled>true</Enabled>
+          <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=506] and EventData[Data[@Name='LidOpenState']='false']]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+        </EventTrigger>
+      </Triggers>
+      <Principals>
+        <Principal id="Author">
+          <UserId>S-1-5-18</UserId>
+          <RunLevel>HighestAvailable</RunLevel>
+        </Principal>
+      </Principals>
+      <Settings>
+        <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+        <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+        <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+        <AllowHardTerminate>true</AllowHardTerminate>
+        <StartWhenAvailable>true</StartWhenAvailable>
+        <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+        <IdleSettings>
+          <StopOnIdleEnd>false</StopOnIdleEnd>
+          <RestartOnIdle>false</RestartOnIdle>
+        </IdleSettings>
+        <AllowStartOnDemand>true</AllowStartOnDemand>
+        <Enabled>true</Enabled>
+        <Hidden>false</Hidden>
+        <RunOnlyIfIdle>false</RunOnlyIfIdle>
+        <WakeToRun>false</WakeToRun>
+        <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+        <Priority>4</Priority>
+      </Settings>
+      <Actions Context="Author">
+        <Exec>
+          <Command>{PS}</Command>
+          <Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{SCRIPT}"</Arguments>
+        </Exec>
+      </Actions>
+    </Task>
+    )"
+}
+
+; Runs elevated: puts the script into Program Files (only admins can change it there) and registers the task.
+LidTaskInstaller() {
+    return "
+    (
+    $ErrorActionPreference = 'Stop'
+    $res = Join-Path $PSScriptRoot 'result.txt'
+    try {
+        $dir = Join-Path $env:ProgramFiles 'WindowsWidgets'
+        $dst = Join-Path $dir 'lid-shutdown.ps1'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Copy-Item (Join-Path $PSScriptRoot 'lid-shutdown.ps1') $dst -Force
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $xml = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'lid-task.xml')).Replace('{PS}', $ps).Replace('{SCRIPT}', $dst)
+        $svc = New-Object -ComObject Schedule.Service
+        $svc.Connect()
+        # runs as SYSTEM; every user may read it (the widget checks that it is there)
+        $null = $svc.GetFolder('\').RegisterTask('WindowsWidgets LidShutdown', $xml, 6, 'SYSTEM', $null, 5, 'D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;AU)')
+        'ok' | Set-Content -Path $res -Encoding UTF8
+    } catch {
+        ('ошибка: ' + $_.Exception.Message) | Set-Content -Path $res -Encoding UTF8
+    }
+    )"
+}
 ; ======================= log, safe start, watchdog (same block in every widget) =======================
 ; The log (%APPDATA%\<Name>\log.txt) shows what happened at startup on a computer we cannot look at.
 Log(msg) {
@@ -777,6 +991,7 @@ Watchdog(cls) {
 class Widget {
     static gui := 0, hwnd := 0, sc := 1, W := 0, H := 0
     static isOn := true, hover := -1, pressed := -1, sliding := false, tracking := false
+    static lidOpen := -1, lidClosedAt := 0      ; last lid state Windows reported (-1 = not yet), when it was closed
     static hasLid := false, lidAC := -1, lidDC := -1, fastOn := false, fsSetting := false, fsPolicy := "", rLid := [0, 0, 0, 0], rFast := [0, 0, 0, 0]
     static rMain := [0, 0, 0, 0], rHours := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], rSlider := [0, 0, 0, 0]
     static trackX0 := 0, trackX1 := 0
@@ -877,6 +1092,8 @@ class Widget {
             TrayTip("Блокировка снова включена после перезагрузки.", APP_TITLE, "Iconi")
         SetTimer(ObjBindMethod(this, "PromoteTrayIcon"), -10000)
         SetTimer(ObjBindMethod(this, "PromoteTrayIcon"), -60000)
+        if this.hasLid
+            SetTimer(ObjBindMethod(this, "LidTaskAtStart"), -20000)
 
         OnMessage(0x201, ObjBindMethod(this, "OnLDown"))
         OnMessage(0x203, ObjBindMethod(this, "OnLDbl"))
@@ -925,14 +1142,55 @@ class Widget {
             gs := Buffer(80, 0)
             DllCall("ole32\StringFromGUID2", "Ptr", lParam, "Ptr", gs, "Int", 40)
             if (StrGet(gs) = "{BA3E0F4D-B817-4094-A2D1-D56379E6A0F3}") {
-                open := NumGet(lParam, 20, "UInt")
+                open := NumGet(lParam, 20, "UInt") ? 1 : 0
+                prev := this.lidOpen, this.lidOpen := open
                 this.ReadLid()
                 Log("крышка " (open ? "открыта" : "ЗАКРЫТА") " (действие: сеть " LidName(this.lidAC) ", батарея " LidName(this.lidDC)
                     . ", питание " (PowerOnBattery() ? "батарея" : "сеть") ")")
+                ; a real close (not the state Windows sends right after registering) with "shut down": make sure it happens
+                if (!open && prev = 1 && (PowerOnBattery() ? this.lidDC : this.lidAC) = 3) {
+                    this.lidClosedAt := A_TickCount
+                    SetTimer(ObjBindMethod(this, "LidEnforce"), -LID_GRACE_MS)
+                }
                 return 1
             }
         }
         SetTimer(ObjBindMethod(this, "Tick"), -200)
+    }
+
+    ; The lid was closed with "shut down" LID_GRACE_MS ago and we are still running: Windows has not shut down. Do it.
+    ; Not when the lid is open again, and not when we were frozen in standby meanwhile (the system task covers standby).
+    static LidEnforce() {
+        late := A_TickCount - this.lidClosedAt
+        if (this.lidOpen != 0 || late > LID_GRACE_MS + 10000)
+            return
+        LidRead(&ac, &dc)
+        if ((PowerOnBattery() ? dc : ac) != 3)
+            return
+        Log("крышка закрыта " Round(late / 1000) " с, а Windows не выключила ноутбук — выключаю сам")
+        try Run('"' EnvGet("SystemRoot") '\System32\shutdown.exe" /s /f /t 0', , "Hide")
+        catch
+            Shutdown(13)        ; shut down + force + power off
+    }
+
+    ; 20 s after start on laptops: log whether the lid task is there (and its last line); after the update that brought it,
+    ; offer it once when the lid is set to "shut down".
+    static LidTaskAtStart() {
+        ok := LidTaskOk()
+        last := ""
+        try {
+            lines := StrSplit(Trim(FileRead(LIDTASK_LOG, "UTF-8"), "`r`n"), "`n", "`r")
+            last := lines[lines.Length]
+        }
+        Log("задача крышки: " (ok ? "стоит" : "не стоит") (last != "" ? "; её последняя запись: " last : ""))
+        if (ok || A_ScriptFullPath != INSTALLED_SCRIPT || Cfg.LidTaskAsked >= LIDTASK_VER)
+            return
+        this.ReadLid()
+        if !(this.lidAC = 3 || this.lidDC = 3)
+            return
+        Cfg.LidTaskAsked := LIDTASK_VER
+        Cfg.Save()
+        LidTaskOffer("после обновления")
     }
 
     ; Reads the live Windows state; turns the lock back on when the timer has run out.
@@ -1351,6 +1609,8 @@ class Widget {
         }
         if (a = 3 && this.fastOn)
             this.ToggleFastStartup()
+        if (a = 3)
+            LidTaskOffer("выбор в меню")
     }
 
     ; Fast startup on/off (admin rights: Windows asks once). Turning it on also needs hibernation, so that is switched on too.
