@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.5"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.6"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -295,6 +295,7 @@ class Updater {
             || !InStr(txt, 'APP_NAME := "' APP_NAME '"')
             || !RegExMatch(txt, 'APP_VER := "(\d+(?:\.\d+)*)"', &m))
             return "bad"
+        this.RemoteVer := m[1]
         if (VerCompare(m[1], APP_VER) <= 0)
             return "latest"
         if (RunWait('"' A_AhkPath '" /ErrorStdOut /validate "' tmp '"', , "Hide") != 0)
@@ -311,7 +312,10 @@ class Updater {
         return "updated"                             ; the new version is starting; the caller says nothing more
     }
 
-    ; The arrow next to the version: check GitHub right now.
+    static RemoteVer := ""
+
+    ; The arrow next to the version: check GitHub right now. The answer always comes as a window on top of everything
+    ; (a tray notice is easy to miss or may be switched off), with the date and time of the check (Jan, 02.12.2026).
     static Manual(*) {
         if (A_ScriptFullPath != INSTALLED_SCRIPT) {
             MsgBox("Обновление работает только у установленного виджета.", APP_TITLE, "Icon!")
@@ -319,17 +323,43 @@ class Updater {
         }
         Log("обновление вручную: проверяю GitHub")
         Widget.updBusy := true, Widget.Render()
+        this.RemoteVer := ""
+        try {                                        ; the new version (after Reload) reports the result itself
+            DirCreate(SETTINGS_DIR)
+            f := FileOpen(SETTINGS_DIR "\manual-update.txt", "w", "UTF-8-RAW"), f.Write(APP_VER), f.Close()
+        }
         r := this.Check()                            ; when there is a newer version, it installs and restarts here
-        Log("обновление вручную: " r)
+        Log("обновление вручную: " r (this.RemoteVer != "" ? " (на GitHub " this.RemoteVer ")" : ""))
         if (r = "updated")
             return
+        try FileDelete(SETTINGS_DIR "\manual-update.txt")
         Widget.updBusy := false, Widget.Render()
+        when := FormatTime(, "dd.MM.yyyy") " в " FormatTime(, "HH:mm:ss")
         if (r = "latest")
-            TrayTip("Установлена последняя версия " APP_VER ".", APP_TITLE, "Iconi")
+            MsgBox("Новых версий нет.`n`nУ вас версия " APP_VER ", на GitHub последняя — " this.RemoteVer ".`n"
+                . "Проверено " when ".", APP_TITLE, 0x40040)            ; MB_ICONINFORMATION | MB_TOPMOST
         else if (r = "offline")
-            TrayTip("Нет связи с GitHub. Проверьте интернет и нажмите ещё раз.", APP_TITLE, "Icon!")
+            MsgBox("Проверить не удалось: нет связи с GitHub.`n`nПопытка " when ". У вас версия " APP_VER ".`n"
+                . "Проверьте интернет и нажмите стрелку ещё раз.", APP_TITLE, 0x40030)   ; MB_ICONWARNING | MB_TOPMOST
         else
-            TrayTip("Файл на GitHub не прошёл проверку, оставлена версия " APP_VER ".", APP_TITLE, "Icon!")
+            MsgBox("На GitHub лежит файл, который не прошёл проверку, поэтому он не установлен.`n`n"
+                . "Оставлена ваша версия " APP_VER ". Проверено " when ".", APP_TITLE, 0x40030)
+    }
+
+    ; After a restart caused by the arrow: say from which version to which, with the time (window on top).
+    static ReportManualUpdate(newVer) {
+        p := SETTINGS_DIR "\manual-update.txt"
+        if !FileExist(p)
+            return false
+        old := ""
+        try old := Trim(FileRead(p, "UTF-8"))
+        try FileDelete(p)
+        if (newVer = "")
+            return false
+        when := FormatTime(, "dd.MM.yyyy") " в " FormatTime(, "HH:mm:ss")
+        SetTimer(() => MsgBox("Установлена новая версия " newVer (old != "" ? " (была " old ")" : "") ".`n`n"
+            . "Обновлено с GitHub " when ".", APP_TITLE, 0x40040), -500)
+        return true
     }
 
     ; Version we were just updated to ("" if none); the marker is removed.
@@ -1086,7 +1116,9 @@ class Widget {
         this.UpdateTray(true)
         Updater.Start()
         v := Updater.TakeUpdatedMarker()
-        if (v != "")
+        if Updater.ReportManualUpdate(v)        ; updated by the arrow: a window with old/new version and time
+            Log("обновление вручную: установлена " v)
+        else if (v != "")
             TrayTip("Обновлено до версии " v, APP_TITLE, "Iconi")
         else if relocked
             TrayTip("Блокировка снова включена после перезагрузки.", APP_TITLE, "Iconi")
