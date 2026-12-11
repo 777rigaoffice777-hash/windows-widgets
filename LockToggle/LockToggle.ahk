@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.6"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.7"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -22,6 +22,7 @@ global MAX_SLOT_MIN := 30 * 1440
 global MAX_TR := 95
 global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4, BTN_LID := 5, BTN_FAST := 6
 global BTN_UPD := 7, BTN_PREV := 8, BTN_NEXT := 9, BTN_TITLE := 10   ; update arrow; calendar: previous / next month, month title (= today)
+global BTN_DISK := 11                                                 ; drive C row (click: Settings → Storage)
 ; ---- week calendar (built in since 3.0; the separate WeekCalendar widget is removed on start) ----
 global MONTHS := ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
 global MONTHS_GEN := ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
@@ -1029,6 +1030,7 @@ class Widget {
     static rUpd := [0, 0, 0, 0], updBusy := false
     ; calendar (top part)
     static CAL_H := 294                                ; height of the calendar part, 96-DPI pixels
+    static diskFree := -1, diskTotal := 0, rDisk := [0, 0, 0, 0]   ; drive C, bytes (read every 5 s)
     static today := "", shownY := 0, shownM := 0
     static rPrev := [0, 0, 0, 0], rNext := [0, 0, 0, 0], rTitle := [0, 0, 0, 0]
     static fBig := 0, fMonth := 0, fDay := 0, fDayB := 0, fWeek := 0
@@ -1047,8 +1049,9 @@ class Widget {
         oldCalPos := RetireOldCalendar()
         this.today := CalToday()
         this.shownY := Integer(SubStr(this.today, 1, 4)), this.shownM := Integer(SubStr(this.today, 5, 2))
-        ; calendar on top, then the lock part (laptops get a second row: fast startup)
-        this.W := RoundEven(272 * this.sc), this.H := RoundEven((this.CAL_H + 134 + 32 + (this.hasLid ? 32 : 0)) * this.sc)
+        this.ReadDisk()
+        ; calendar on top, then the lock part (laptops get a second row: fast startup; every PC: the drive C row)
+        this.W := RoundEven(272 * this.sc), this.H := RoundEven((this.CAL_H + 134 + 32 + (this.hasLid ? 32 : 0) + 32) * this.sc)
         this.fMain := Gp.Font("Segoe UI Semibold", 15 * this.sc)
         this.fSub := Gp.Font("Segoe UI", 12 * this.sc)
         this.fBtn := Gp.Font("Segoe UI Semibold", 13 * this.sc)
@@ -1077,12 +1080,17 @@ class Widget {
             MonitorGetWorkArea(MonitorGetPrimary(), &l, &t, &r, &b)
             x := r - this.W - Integer(16 * this.sc), y := b - this.H - Integer(16 * this.sc)
         }
-        ; the top row (lid / fast startup) makes the widget 32 px taller: the first time, grow upwards so it does not cover what is below
-        if (Cfg.X != -2147483648 && !FileExist(SETTINGS_DIR "\lid-row.txt")) {
-            y -= RoundEven(32 * this.sc)
-            Cfg.X := x, Cfg.Y := y
-            Cfg.Save()
-            try FileAppend("1", SETTINGS_DIR "\lid-row.txt")
+        ; rows added later (lid / fast startup row, drive C row) make the widget 32 px taller each: the first time,
+        ; grow upwards so it does not cover what is below. A fresh install (no saved place) only writes the mark.
+        for mk in ["lid-row.txt", "disk-row.txt"] {
+            if !FileExist(SETTINGS_DIR "\" mk) {
+                if (Cfg.X != -2147483648)
+                    y -= RoundEven(32 * this.sc)
+                try {
+                    DirCreate(SETTINGS_DIR)
+                    FileAppend("1", SETTINGS_DIR "\" mk)
+                }
+            }
         }
         ; 3.0: the first time with the built-in calendar, take the place of the old calendar (or grow upwards)
         if !FileExist(SETTINGS_DIR "\calendar-merged.txt") {
@@ -1146,6 +1154,7 @@ class Widget {
     static Tick() {
         this.Check()
         this.ReadLid()
+        this.ReadDisk()
         t := CalToday()                     ; new day: the calendar follows it when it showed the current month
         if (t != this.today) {
             if (this.shownY = Integer(SubStr(this.today, 1, 4)) && this.shownM = Integer(SubStr(this.today, 5, 2)))
@@ -1708,6 +1717,8 @@ class Widget {
             return BTN_LID
         if this.In(this.rFast, x, y)
             return BTN_FAST
+        if this.In(this.rDisk, x, y)
+            return BTN_DISK
         if this.In(this.rMain, x, y)
             return BTN_MAIN
         Loop 3
@@ -1794,6 +1805,9 @@ class Widget {
             } else if (was = BTN_FAST) {
                 this.Render()
                 SetTimer(ObjBindMethod(this, "ShowFastMenu"), -1)
+            } else if (was = BTN_DISK) {
+                this.Render()
+                try Run("ms-settings:storagesense")      ; Settings → System → Storage
             } else if (was = BTN_MAIN) {
                 if this.isOn
                     this.DoOff(0)
@@ -2020,6 +2034,46 @@ class Widget {
         this.Txt(g, "▾", this.fBtn, fg, rl[1] + rl[3] - S(24), rl[2], S(18), rl[4], 1)
     }
 
+    ; ---------- drive C ----------
+    static ReadDisk() {
+        avail := 0, total := 0, free := 0
+        if DllCall("GetDiskFreeSpaceExW", "Str", "C:\", "Int64*", &avail, "Int64*", &total, "Int64*", &free)
+            this.diskFree := free, this.diskTotal := total
+        else
+            this.diskFree := -1, this.diskTotal := 0
+    }
+
+    ; free / total: "125,7 / 464 ГБ" (ГБ as in Windows: 1024³ bytes, total rounded down like Settings → Storage)
+    static DiskText() {
+        if (this.diskTotal <= 0)
+            return "нет данных"
+        gb := 1024 ** 3
+        return StrReplace(Format("{:.1f}", this.diskFree / gb), ".", ",") " / " Floor(this.diskTotal / gb) " ГБ"
+    }
+
+    ; row with the text and, along its bottom, a bar of the used part: blue, orange below 20 % free, red below 10 % free
+    static DrawDisk(g, rl, btnA, fg, dim) {
+        S := this.S.Bind(this)
+        la := Min(255, btnA * 55 // 100 + (this.hover = BTN_DISK ? 40 : 0) - (this.pressed = BTN_DISK ? 40 : 0))
+        Gp.FillRounded(g, ARGBc(Max(la, 20), [70, 78, 92]), rl[1], rl[2], rl[3], rl[4], S(7))
+        Gp.DrawRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), 1, rl[1], rl[2], rl[3], rl[4], S(7))
+        frac := this.diskTotal > 0 ? this.diskFree / this.diskTotal : 1
+        c := frac < 0.10 ? [214, 64, 64] : frac < 0.20 ? [230, 160, 40] : [110, 168, 255]
+        lw := S(58)
+        this.Txt(g, "Диск C:", this.fSub, dim, rl[1] + S(8), rl[2] - S(3), lw, rl[4], 0)
+        this.Txt(g, this.DiskText(), this.fBtn, frac < 0.10 ? ARGB(255, 255, 130, 130) : fg,
+            rl[1] + S(6) + lw, rl[2] - S(3), rl[3] - S(14) - lw, rl[4], 0)
+        bx0 := rl[1] + S(9), bx1 := rl[1] + rl[3] - S(9), by := rl[2] + rl[4] - S(5)
+        pt := Gp.Pen(ARGB(Min(255, btnA), 34, 38, 48), S(3), true)
+        Gp.Line(g, pt, bx0, by, bx1, by)
+        DllCall("gdiplus\GdipDeletePen", "Ptr", pt)
+        if (this.diskTotal > 0 && frac < 1) {
+            pu := Gp.Pen(ARGBc(Min(255, btnA + 60), c), S(3), true)
+            Gp.Line(g, pu, bx0, by, bx0 + (1 - frac) * (bx1 - bx0), by)
+            DllCall("gdiplus\GdipDeletePen", "Ptr", pu)
+        }
+    }
+
     static Render() {
         if !this.hwnd
             return
@@ -2060,6 +2114,10 @@ class Widget {
             top += this.rFast[4] + S(6)
         } else
             this.rFast := [0, 0, 0, 0]
+        ; ---- drive C: free / total ----
+        this.rDisk := [pad, top, W - 2 * pad, S(26)]
+        this.DrawDisk(g, this.rDisk, btnA, fg, dim)
+        top += this.rDisk[4] + S(6)
         ; ---- main button ----
         this.rMain := [pad, top, W - 2 * pad, S(54)]
         r := this.rMain
@@ -2090,7 +2148,7 @@ class Widget {
         ry := r[2] + r[4] + S(6), rh := S(32)
         labelW := S(76)
         this.Txt(g, "Снять на:", this.fSub, fg, pad + S(2), ry + S(1), labelW, S(17), 0)
-        verTxt := "версия " APP_VER                        ; updates itself with the widget
+        verTxt := "V" APP_VER                        ; updates itself with the widget
         this.Txt(g, verTxt, this.fVer, dim, pad + S(2), ry + S(17), labelW, S(14), 0)
         ; the update arrow right after the version text: check GitHub now
         vw := this.TextWidth(g, verTxt, this.fVer)
