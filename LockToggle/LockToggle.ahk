@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.9"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.10"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -522,9 +522,10 @@ I18nTables() {
         , "Vāka darbību nosaka Windows politika, tāpēc parastais iestatījums nedarbojas.`n`nNoņemt šo ierobežojumu un ierakstīt “{1}” tieši?`n`nWindows prasīs administratora atļauju. Ja Windows vēl atceras veco ierobežojumu, jaunā darbība sāks darboties pēc restartēšanas."
         , "The lid action is pinned by a Windows policy, so the normal setting has no effect.`n`nRemove the pin and write “{1}” directly?`n`nWindows will ask for administrator permission. If Windows still remembers the old pin, the new action will work after a restart."]
     t["@lid_written"] := ["Крышка: «{1}» записано. Если Windows ещё помнит старое закрепление, заработает после перезагрузки.", "Vāks: “{1}” ierakstīts. Ja Windows vēl atceras veco ierobežojumu, tas sāks darboties pēc restartēšanas.", "Lid: “{1}” written. If Windows still remembers the old pin, it will work after a restart."]
-    t["@lid_pending"] := ["«{1}» записано в план питания.`n`nWindows применит это после перезагрузки компьютера. До перезагрузки крышка работает по-старому."
-        , "“{1}” ierakstīts enerģijas plānā.`n`nWindows to piemēros pēc datora restartēšanas. Līdz restartēšanai vāks darbojas kā iepriekš."
-        , "“{1}” is written into the power plan.`n`nWindows will apply it after the computer restarts. Until then the lid works as before."]
+    t["@lid_pending"] := ["Крышка: «{1}» записано. Заработает после перезагрузки компьютера, до неё крышка работает по-старому."
+        , "Vāks: “{1}” ierakstīts. Sāks darboties pēc datora restartēšanas, līdz tam vāks darbojas kā iepriekš."
+        , "Lid: “{1}” written. It will work after the computer restarts; until then the lid works as before."]
+    t["↻ заработает после перезагрузки компьютера"] := ["↻ sāks darboties pēc datora restartēšanas", "↻ will work after the computer restarts"]
     t["@lid_rejected"] := ["Windows не приняла настройку «{1}».", "Windows nepieņēma iestatījumu “{1}”.", "Windows did not accept the setting “{1}”."]
     t["@lid_rejected_policy"] := ["`n`nЗакрепление политикой осталось (разрешение администратора не дали?).", "`n`nPolitikas ierobežojums palika (administratora atļauja netika dota?).", "`n`nThe policy pin remains (administrator permission not given?)."]
     t["@lid_nothing"] := ["Крышка: «Ничего не делать». Блокировка снята без срока.", "Vāks: “Neko nedarīt”. Bloķēšana izslēgta bez termiņa.", "Lid: “Do nothing”. The lock is off with no time limit."]
@@ -1086,10 +1087,11 @@ LidTaskInstall() {
 }
 
 ; Asks and installs. reason goes to the log.
-LidTaskOffer(reason) {
+; ask = false: the user has just chosen "Выключить полностью" in the menu - no question, Windows asks for admin rights itself.
+LidTaskOffer(reason, ask := true) {
     if LidTaskOk()
         return true
-    r := MsgBox(Tr("@lidtask_ask"), Tr(APP_TITLE), "YesNo Icon?")
+    r := ask ? MsgBox(Tr("@lidtask_ask"), Tr(APP_TITLE), "YesNo Icon?") : "Yes"
     if (r != "Yes") {
         Log("задача крышки: «Нет» (" reason ")")
         return false
@@ -1322,7 +1324,7 @@ class Widget {
     static gui := 0, hwnd := 0, sc := 1, W := 0, H := 0
     static isOn := true, hover := -1, pressed := -1, sliding := false, tracking := false
     static lidOpen := -1, lidClosedAt := 0      ; last lid state Windows reported (-1 = not yet), when it was closed
-    static hasLid := false, lidAC := -1, lidDC := -1, fastOn := false, fsSetting := false, fsPolicy := "", rLid := [0, 0, 0, 0], rFast := [0, 0, 0, 0]
+    static hasLid := false, lidAC := -1, lidDC := -1, lidPend := -1, fastOn := false, fsSetting := false, fsPolicy := "", rLid := [0, 0, 0, 0], rFast := [0, 0, 0, 0]
     static rMain := [0, 0, 0, 0], rHours := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], rSlider := [0, 0, 0, 0]
     static trackX0 := 0, trackX1 := 0
     static fMain := 0, fSub := 0, fBtn := 0, fVer := 0
@@ -1857,6 +1859,14 @@ class Widget {
             return
         LidRead(&ac, &dc)
         this.lidAC := ac, this.lidDC := dc
+        ; Written into the power plan, but Windows still works with the old pinned action until the restart (3.10):
+        ; the row shows the chosen action with the mark "↻", not the old one.
+        this.lidPend := -1
+        if !LidPolicyExists() {
+            LidRegRead(&rac, &rdc)
+            if (rac >= 0 && rac = rdc && (rac != ac || rdc != dc))
+                this.lidPend := rac
+        }
     }
 
     static FastText() => this.fastOn ? Tr("включён") : Tr("выключен")
@@ -1891,6 +1901,8 @@ class Widget {
             this.ToggleFastStartup()
     }
     static LidText() {
+        if (this.lidPend >= 0)
+            return (this.lidPend = 3 ? Tr("Выключить полностью") : Tr(LidName(this.lidPend))) " ↻"
         if (this.lidAC != this.lidDC)
             return Tr("сеть: {1}, батарея: {2}", Tr(LidName(this.lidAC)), Tr(LidName(this.lidDC)))
         if (this.lidAC = 3)
@@ -1910,8 +1922,13 @@ class Widget {
                 items.Push([2, Tr("Гибернация")])
             for it in items {
                 m.Add(it[2], this.SetLid.Bind(this, it[1]))
-                if (this.lidAC = it[1] && this.lidDC = it[1])
+                if (this.lidPend >= 0 ? this.lidPend = it[1] : (this.lidAC = it[1] && this.lidDC = it[1]))
                     m.Check(it[2])
+            }
+            if (this.lidPend >= 0) {
+                note := Tr("↻ заработает после перезагрузки компьютера")
+                m.Add(note, (*) => 0)
+                m.Disable(note)
             }
         } else
             this.AddFastItems(m, false)     ; PC without a lid: the top row is fast startup
@@ -1930,6 +1947,11 @@ class Widget {
     }
 
     static SetLid(a, *) {
+        this.ReadLid()
+        if (this.lidPend = a) {       ; already written and waiting for the restart: nothing to do, no windows
+            TrayTip(Tr("@lid_pending", Tr(LidName(a))), Tr(APP_TITLE), "Iconi")
+            return
+        }
         pending := false
         ok := LidWrite(a)
         if !ok {
@@ -1938,10 +1960,7 @@ class Widget {
             ; So, with admin rights: remove the policy key and write the value straight into the power plan in the registry.
             pol := LidPolicyExists()
             Log("крышка: обычная запись не прошла" (pol ? ", есть закрепление политикой" : ", закрепление в памяти Windows до перезагрузки"))
-            if (MsgBox(Tr("@lid_policy_ask", Tr(LidName(a))), Tr(APP_TITLE), "YesNo Icon?") != "Yes") {
-                this.ReadLid(), this.Render()
-                return
-            }
+            ; No question of our own (3.10): choosing the action in the menu is the decision, Windows asks for admin rights itself.
             LidDirectWrite(a, pol)
             Sleep(500)
             LidRead(&ac, &dc)
@@ -1962,21 +1981,22 @@ class Widget {
         Log("крышка: " LidName(a) (ok ? "" : " — Windows не приняла настройку"))
         this.Render()
         if !ok {
-            MsgBox(Tr("@lid_rejected", Tr(LidName(a))) (LidPolicyExists() ? Tr("@lid_rejected_policy") : ""), Tr(APP_TITLE), "Iconx")
+            TrayTip(Tr("@lid_rejected", Tr(LidName(a))) (LidPolicyExists() ? Tr("@lid_rejected_policy") : ""), Tr(APP_TITLE), "Iconx")
             return
         }
         if pending
-            MsgBox(Tr("@lid_pending", Tr(LidName(a))), Tr(APP_TITLE), "Iconi")
+            TrayTip(Tr("@lid_pending", Tr(LidName(a))), Tr(APP_TITLE), "Iconi")
         if (a = 0) {          ; "Ничего не делать": the laptop keeps working with the lid closed, so the lock goes off without a time limit
             if this.isOn || Cfg.OffUntilUtc > 0
                 this.DoOff(0)
             Log("крышка «Ничего не делать»: блокировка снята без срока")
-            TrayTip(Tr("@lid_nothing"), Tr(APP_TITLE), "Iconi")
+            if !pending
+                TrayTip(Tr("@lid_nothing"), Tr(APP_TITLE), "Iconi")
         }
         if (a = 3 && this.fastOn)
             this.ToggleFastStartup()
         if (a = 3)
-            LidTaskOffer("выбор в меню")
+            LidTaskOffer("выбор в меню", false)
     }
 
     ; Fast startup on/off (admin rights: Windows asks once). Turning it on also needs hibernation, so that is switched on too.
@@ -1989,8 +2009,7 @@ class Widget {
             msg := Tr("@fs_on_ask") (needHib ? Tr("@fs_need_hib") : "")
         else
             msg := Tr("@fs_off_ask")
-        if (MsgBox(msg Tr("@uac_note"), Tr(APP_TITLE), "YesNo Icon?") != "Yes")
-            return
+        ; No question of our own (3.10): Windows asks for admin rights, the result comes as a notice at the clock.
         cmd := 'reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d ' (turnOn ? 1 : 0) ' /f'
         if needHib
             cmd .= " & powercfg /hibernate on"
@@ -2002,7 +2021,7 @@ class Widget {
         if ok
             TrayTip(turnOn ? Tr("@fs_on_done") : Tr("@fs_off_done"), Tr(APP_TITLE), "Iconi")
         else
-            MsgBox(Tr("@fs_fail", this.FastText()), Tr(APP_TITLE), "Icon!")
+            TrayTip(Tr("@fs_fail", this.FastText()), Tr(APP_TITLE), "Icon!")
     }
 
     static ToggleTop() {
