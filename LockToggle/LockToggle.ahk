@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.10"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.11"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -1540,8 +1540,11 @@ class Widget {
     ; Reads the live Windows state; turns the lock back on when the timer has run out.
     static Check() {
         this.isOn := LockIsOn()
+        if (this.isOn && this.KeepOffForLid())
+            this.isOn := LockIsOn()
         if (!this.isOn && Cfg.OffUntilUtc > 0 && UtcTicksNow() >= Cfg.OffUntilUtc) {
             LockTurnOn()
+            Cfg.OffBoot := 0            ; the timer brought the lock back: that is wanted, KeepOffForLid leaves it alone
             this.isOn := LockIsOn()
         }
         if this.isOn {
@@ -1552,6 +1555,22 @@ class Widget {
             LockReleaseAwake()
         } else
             LockKeepAwake()
+    }
+
+    ; Lid = "Ничего не делать": the lock stays off without a time limit (Jan, 01.12.2026). After a restart Windows can
+    ; switch the screen saver back on by itself: the registry still says "off", Windows answers "on" (ThinkPad P14s,
+    ; 11.12.2026 - the widget then showed "Блокировка вкл." although nobody had switched it on). OffBoot != 0 means the lock
+    ; was switched off in the widget and not switched on in it since, so here it is switched off again.
+    static keepOffLogged := 0
+    static KeepOffForLid() {
+        if !(this.hasLid && this.lidAC = 0 && this.lidDC = 0 && Cfg.OffBoot != 0 && Cfg.OffUntilUtc = 0 && Cfg.OffSlot = 0)
+            return false
+        LockTurnOff()
+        if (this.keepOffLogged < 3) {
+            this.keepOffLogged += 1
+            Log("крышка «Ничего не делать»: Windows сама включила блокировку — снята снова, без срока")
+        }
+        return true
     }
 
     static DoOn() {
