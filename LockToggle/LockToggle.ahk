@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.8"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.9"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -522,6 +522,9 @@ I18nTables() {
         , "Vāka darbību nosaka Windows politika, tāpēc parastais iestatījums nedarbojas.`n`nNoņemt šo ierobežojumu un ierakstīt “{1}” tieši?`n`nWindows prasīs administratora atļauju. Ja Windows vēl atceras veco ierobežojumu, jaunā darbība sāks darboties pēc restartēšanas."
         , "The lid action is pinned by a Windows policy, so the normal setting has no effect.`n`nRemove the pin and write “{1}” directly?`n`nWindows will ask for administrator permission. If Windows still remembers the old pin, the new action will work after a restart."]
     t["@lid_written"] := ["Крышка: «{1}» записано. Если Windows ещё помнит старое закрепление, заработает после перезагрузки.", "Vāks: “{1}” ierakstīts. Ja Windows vēl atceras veco ierobežojumu, tas sāks darboties pēc restartēšanas.", "Lid: “{1}” written. If Windows still remembers the old pin, it will work after a restart."]
+    t["@lid_pending"] := ["«{1}» записано в план питания.`n`nWindows применит это после перезагрузки компьютера. До перезагрузки крышка работает по-старому."
+        , "“{1}” ierakstīts enerģijas plānā.`n`nWindows to piemēros pēc datora restartēšanas. Līdz restartēšanai vāks darbojas kā iepriekš."
+        , "“{1}” is written into the power plan.`n`nWindows will apply it after the computer restarts. Until then the lid works as before."]
     t["@lid_rejected"] := ["Windows не приняла настройку «{1}».", "Windows nepieņēma iestatījumu “{1}”.", "Windows did not accept the setting “{1}”."]
     t["@lid_rejected_policy"] := ["`n`nЗакрепление политикой осталось (разрешение администратора не дали?).", "`n`nPolitikas ierobežojums palika (administratora atļauja netika dota?).", "`n`nThe policy pin remains (administrator permission not given?)."]
     t["@lid_nothing"] := ["Крышка: «Ничего не делать». Блокировка снята без срока.", "Vāks: “Neko nedarīt”. Bloķēšana izslēgta bez termiņa.", "Lid: “Do nothing”. The lock is off with no time limit."]
@@ -903,6 +906,124 @@ ActiveSchemeGuid() {
 }
 
 LidName(a) => a = 0 ? "Ничего не делать" : a = 1 ? "Сон" : a = 2 ? "Гибернация" : a = 3 ? "Выключить" : "?"
+
+; ---- lid action pinned by a group policy: write it straight into the power plan (3.4, fixed in 3.9) ----
+; Where the active power plan keeps the lid action in the registry.
+LidPlanKey() => "HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\" ActiveSchemeGuid()
+    . "\4f971e89-eebd-4455-a8de-9e59040e7347\5ca83367-6e45-459f-a27b-476b1d01c936"
+
+; What the registry holds (-1 = no value). Any user may read it.
+LidRegRead(&ac, &dc) {
+    ac := -1, dc := -1
+    try ac := Integer(RegRead(LidPlanKey(), "ACSettingIndex"))
+    try dc := Integer(RegRead(LidPlanKey(), "DCSettingIndex"))
+}
+
+; With admin rights (Windows asks): removes the policy key and writes the action into the power plan in the registry.
+; On some laptops only SYSTEM may write that key - even an administrator is refused (ThinkPad P14s, 11.12.2026: the
+; widget then said "Windows не приняла настройку"). So when the admin write does not stick, a one-time task that runs
+; as SYSTEM writes it and is removed again. What happened goes to the log.
+LidDirectWrite(a, pol) {
+    planKey := LidPlanKey()
+    tmp := A_Temp "\LockToggle-lidwrite"
+    regCmd := 'reg add "' planKey '" /v ACSettingIndex /t REG_DWORD /d ' a ' /f & reg add "' planKey '" /v DCSettingIndex /t REG_DWORD /d ' a ' /f'
+    xml := StrReplace(StrReplace(LidWriteXml(), "{CMD}", XmlEsc(A_ComSpec)), "{ARGS}", XmlEsc("/c " regCmd))
+    ps := StrReplace(StrReplace(StrReplace(LidWriteInstaller(), "{POL}", pol ? LID_POLICY_KEY : ""), "{KEY}", planKey), "{A}", a)
+    try DirDelete(tmp, true)
+    try {
+        DirCreate(tmp)
+        WriteUtf8Bom(tmp "\lid-write.xml", xml)
+        WriteUtf8Bom(tmp "\lid-write.ps1", ps)
+    } catch as e {
+        Log("крышка: не смог подготовить файлы прямой записи: " e.Message)
+        return
+    }
+    try RunWait('*RunAs "' EnvGet("SystemRoot") '\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' tmp '\lid-write.ps1"', , "Hide")
+    catch
+        Log("крышка: разрешение администратора не дали")
+    resTxt := ""
+    try resTxt := Trim(FileRead(tmp "\result.txt", "UTF-8"), " `t`r`n")
+    try DirDelete(tmp, true)
+    if (resTxt != "")
+        Log("крышка: прямая запись — " StrReplace(resTxt, "`r`n", "; "))
+}
+
+; One-time task, runs as SYSTEM: writes the lid action into the power plan key.
+LidWriteXml() {
+    return "
+    (
+    <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+      <RegistrationInfo>
+        <Description>windows-widgets: one-time write of the lid action into the power plan (removed right after)</Description>
+      </RegistrationInfo>
+      <Principals>
+        <Principal id="Author">
+          <UserId>S-1-5-18</UserId>
+          <RunLevel>HighestAvailable</RunLevel>
+        </Principal>
+      </Principals>
+      <Settings>
+        <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+        <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+        <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+        <AllowStartOnDemand>true</AllowStartOnDemand>
+        <Enabled>true</Enabled>
+        <ExecutionTimeLimit>PT1M</ExecutionTimeLimit>
+      </Settings>
+      <Actions Context="Author">
+        <Exec>
+          <Command>{CMD}</Command>
+          <Arguments>{ARGS}</Arguments>
+        </Exec>
+      </Actions>
+    </Task>
+    )"
+}
+
+; Runs elevated. Each step is checked by reading the registry back; the outcome goes to result.txt.
+LidWriteInstaller() {
+    return "
+    (
+    $res = Join-Path $PSScriptRoot 'result.txt'
+    $out = @()
+    $pol = '{POL}'
+    $key = '{KEY}'
+    $a = {A}
+    function Have {
+        try {
+            $p = Get-ItemProperty -Path ('Registry::' + $key) -ErrorAction Stop
+            return ($p.ACSettingIndex -eq $a -and $p.DCSettingIndex -eq $a)
+        } catch { return $false }
+    }
+    try {
+        if ($pol -ne '') {
+            & reg.exe delete $pol /f 2>&1 | Out-Null
+            $out += $(if (Test-Path ('Registry::' + $pol)) { 'политика осталась' } else { 'политика снята' })
+        }
+        & reg.exe add $key /v ACSettingIndex /t REG_DWORD /d $a /f 2>&1 | Out-Null
+        & reg.exe add $key /v DCSettingIndex /t REG_DWORD /d $a /f 2>&1 | Out-Null
+        if (Have) {
+            $out += 'запись администратором прошла'
+        } else {
+            $out += 'администратору запись запрещена, пишу от имени системы'
+            $name = 'WindowsWidgets LidWrite'
+            $xml = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'lid-write.xml'))
+            $svc = New-Object -ComObject Schedule.Service
+            $svc.Connect()
+            $folder = $svc.GetFolder('\')
+            $task = $folder.RegisterTask($name, $xml, 6, 'SYSTEM', $null, 5)
+            $null = $task.Run($null)
+            for ($i = 0; $i -lt 40 -and -not (Have); $i++) { Start-Sleep -Milliseconds 250 }
+            try { $folder.DeleteTask($name, 0) } catch { $out += 'разовую задачу не удалил: ' + $_.Exception.Message }
+            $out += $(if (Have) { 'запись от имени системы прошла' } else { 'запись от имени системы НЕ прошла' })
+        }
+        & powercfg.exe /setactive scheme_current 2>&1 | Out-Null
+    } catch {
+        $out += 'ошибка: ' + $_.Exception.Message
+    }
+    $out | Set-Content -Path $res -Encoding UTF8
+    )"
+}
 
 ; ---- lid "Выключить полностью" must shut down always (3.5) ----
 ; Windows carries out the lid action only while the screen is on. When the screen has already gone off by itself
@@ -1809,6 +1930,7 @@ class Widget {
     }
 
     static SetLid(a, *) {
+        pending := false
         ok := LidWrite(a)
         if !ok {
             ; A group policy pins the lid action (it overrides the power plan). Even after its key is removed, the power service
@@ -1820,18 +1942,20 @@ class Widget {
                 this.ReadLid(), this.Render()
                 return
             }
-            key := "HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\" ActiveSchemeGuid()
-                . "\4f971e89-eebd-4455-a8de-9e59040e7347\5ca83367-6e45-459f-a27b-476b1d01c936"
-            cmd := (pol ? 'reg delete "' LID_POLICY_KEY '" /f & ' : "")
-                . 'reg add "' key '" /v ACSettingIndex /t REG_DWORD /d ' a ' /f'
-                . ' & reg add "' key '" /v DCSettingIndex /t REG_DWORD /d ' a ' /f'
-                . ' & powercfg /setactive scheme_current'
-            try RunWait('*RunAs "' A_ComSpec '" /c ' cmd, , "Hide")
+            LidDirectWrite(a, pol)
             Sleep(500)
             LidRead(&ac, &dc)
             ok := ac = a && dc = a
-            Log("крышка: прямая запись " (ok ? "прошла" : "не прошла") ", политика " (LidPolicyExists() ? "осталась" : "снята"))
-            if ok
+            if !ok {
+                ; The power plan in the registry has the new action, but the power service still answers with the old
+                ; pinned one: Windows takes the new action at the next restart. That is not a failure.
+                LidRegRead(&rac, &rdc)
+                if (rac = a && rdc = a)
+                    ok := true, pending := true
+            }
+            Log("крышка: прямая запись " (pending ? "прошла, Windows применит после перезагрузки" : ok ? "прошла" : "не прошла")
+                . ", политика " (LidPolicyExists() ? "осталась" : "снята"))
+            if (ok && !pending)
                 TrayTip(Tr("@lid_written", Tr(LidName(a))), Tr(APP_TITLE), "Iconi")
         }
         this.ReadLid()
@@ -1841,6 +1965,8 @@ class Widget {
             MsgBox(Tr("@lid_rejected", Tr(LidName(a))) (LidPolicyExists() ? Tr("@lid_rejected_policy") : ""), Tr(APP_TITLE), "Iconx")
             return
         }
+        if pending
+            MsgBox(Tr("@lid_pending", Tr(LidName(a))), Tr(APP_TITLE), "Iconi")
         if (a = 0) {          ; "Ничего не делать": the laptop keeps working with the lid closed, so the lock goes off without a time limit
             if this.isOn || Cfg.OffUntilUtc > 0
                 this.DoOff(0)
