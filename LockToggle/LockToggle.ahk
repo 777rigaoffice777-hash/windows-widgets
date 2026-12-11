@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.7"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.8"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -23,6 +23,8 @@ global MAX_TR := 95
 global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4, BTN_LID := 5, BTN_FAST := 6
 global BTN_UPD := 7, BTN_PREV := 8, BTN_NEXT := 9, BTN_TITLE := 10   ; update arrow; calendar: previous / next month, month title (= today)
 global BTN_DISK := 11                                                 ; drive C row (click: Settings → Storage)
+global BTN_LANG_LV := 12                                              ; language buttons LV / RU / ENG = 12 / 13 / 14
+global LANG := "ru"                                                   ; interface language: ru / lv / en (Cfg.Lang; see Tr)
 ; ---- week calendar (built in since 3.0; the separate WeekCalendar widget is removed on start) ----
 global MONTHS := ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
 global MONTHS_GEN := ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
@@ -48,6 +50,7 @@ Main()
 
 Main() {
     global MUTEX_HANDLE, FORCE_UPDATE_CHECK
+    Cfg.Load(), SetLang(Cfg.Lang)          ; the install / uninstall questions below already speak the chosen language
     portable := false, wantUninstall := false, cmd := ""
     for a in A_Args {
         if (a = "--uninstall")
@@ -81,19 +84,16 @@ Main() {
     }
 
     if (!portable && A_ScriptFullPath != INSTALLED_SCRIPT) {
-        r := MsgBox("Установить кнопку «Блокировка экрана» на этот компьютер?`n`n"
-            . "Она скопируется в вашу папку программ и будет сама запускаться при входе в Windows.`n`n"
-            . "«Нет» — просто открыть без установки.", APP_TITLE, "YesNoCancel Icon?")
+        r := MsgBox(Tr("@install_ask"), Tr(APP_TITLE), "YesNoCancel Icon?")
         if (r = "Cancel")
             ExitApp
         if (r = "Yes") {
             err := Install()
             if (err = "") {
                 Run('"' A_AhkPath '" "' INSTALLED_SCRIPT '"')
-                MsgBox("Готово. Кнопка установлена и будет запускаться вместе с Windows.`n`n"
-                    . "Перетаскивайте её мышкой за край. Настройки — правой кнопкой мыши.", APP_TITLE, "Iconi")
+                MsgBox(Tr("@install_done"), Tr(APP_TITLE), "Iconi")
             } else
-                MsgBox("Не удалось установить:`n" err, APP_TITLE, "Iconx")
+                MsgBox(Tr("@install_fail", err), Tr(APP_TITLE), "Iconx")
             ExitApp
         }
     }
@@ -319,7 +319,7 @@ class Updater {
     ; (a tray notice is easy to miss or may be switched off), with the date and time of the check (Jan, 02.12.2026).
     static Manual(*) {
         if (A_ScriptFullPath != INSTALLED_SCRIPT) {
-            MsgBox("Обновление работает только у установленного виджета.", APP_TITLE, "Icon!")
+            MsgBox(Tr("@upd_only_installed"), Tr(APP_TITLE), "Icon!")
             return
         }
         Log("обновление вручную: проверяю GitHub")
@@ -335,16 +335,13 @@ class Updater {
             return
         try FileDelete(SETTINGS_DIR "\manual-update.txt")
         Widget.updBusy := false, Widget.Render()
-        when := FormatTime(, "dd.MM.yyyy") " в " FormatTime(, "HH:mm:ss")
+        when := Tr("{1} в {2}", FormatTime(, "dd.MM.yyyy"), FormatTime(, "HH:mm:ss"))
         if (r = "latest")
-            MsgBox("Новых версий нет.`n`nУ вас версия " APP_VER ", на GitHub последняя — " this.RemoteVer ".`n"
-                . "Проверено " when ".", APP_TITLE, 0x40040)            ; MB_ICONINFORMATION | MB_TOPMOST
+            MsgBox(Tr("@upd_latest", APP_VER, this.RemoteVer, when), Tr(APP_TITLE), 0x40040)   ; MB_ICONINFORMATION | MB_TOPMOST
         else if (r = "offline")
-            MsgBox("Проверить не удалось: нет связи с GitHub.`n`nПопытка " when ". У вас версия " APP_VER ".`n"
-                . "Проверьте интернет и нажмите стрелку ещё раз.", APP_TITLE, 0x40030)   ; MB_ICONWARNING | MB_TOPMOST
+            MsgBox(Tr("@upd_offline", when, APP_VER), Tr(APP_TITLE), 0x40030)                  ; MB_ICONWARNING | MB_TOPMOST
         else
-            MsgBox("На GitHub лежит файл, который не прошёл проверку, поэтому он не установлен.`n`n"
-                . "Оставлена ваша версия " APP_VER ". Проверено " when ".", APP_TITLE, 0x40030)
+            MsgBox(Tr("@upd_badfile", APP_VER, when), Tr(APP_TITLE), 0x40030)
     }
 
     ; After a restart caused by the arrow: say from which version to which, with the time (window on top).
@@ -357,9 +354,9 @@ class Updater {
         try FileDelete(p)
         if (newVer = "")
             return false
-        when := FormatTime(, "dd.MM.yyyy") " в " FormatTime(, "HH:mm:ss")
-        SetTimer(() => MsgBox("Установлена новая версия " newVer (old != "" ? " (была " old ")" : "") ".`n`n"
-            . "Обновлено с GitHub " when ".", APP_TITLE, 0x40040), -500)
+        when := Tr("{1} в {2}", FormatTime(, "dd.MM.yyyy"), FormatTime(, "HH:mm:ss"))
+        msg := Tr("@upd_done", newVer, old != "" ? Tr("@upd_was", old) : "", when)
+        SetTimer(() => MsgBox(msg, Tr(APP_TITLE), 0x40040), -500)
         return true
     }
 
@@ -376,8 +373,7 @@ class Updater {
 }
 
 Uninstall(ask) {
-    if (ask && MsgBox("Удалить кнопку «Блокировка экрана» с этого компьютера?`n`nАвтоблокировка экрана будет включена.",
-        APP_TITLE, "YesNo Icon?") != "Yes")
+    if (ask && MsgBox(Tr("@uninst_ask"), Tr(APP_TITLE), "YesNo Icon?") != "Yes")
         return
     CloseOtherInstances()
     try LockTurnOn()
@@ -387,7 +383,160 @@ Uninstall(ask) {
     if DirExist(INSTALL_DIR)
         Run(A_ComSpec ' /c ping -n 3 127.0.0.1 >nul & rd /s /q "' INSTALL_DIR '"', , "Hide")
     if ask
-        MsgBox("Кнопка удалена, автоблокировка включена.", APP_TITLE, "Iconi")
+        MsgBox(Tr("@uninst_done"), Tr(APP_TITLE), "Iconi")
+}
+
+; ======================= interface languages: ru (source) / lv / en (3.8, Jan 11.12.2026) =======================
+; Every text the user sees goes through Tr(): Tr("русский текст", args*) or Tr("@id", args*) for long messages.
+; {1}, {2}… in the text are filled with args. A text missing from the table stays Russian. The log stays Russian (it is for us).
+SetLang(code) {
+    global LANG
+    LANG := (code = "ru" || code = "lv" || code = "en") ? code : DetectLang()
+}
+
+; No choice saved yet: the language of Windows (Latvian / Russian), otherwise English.
+DetectLang() {
+    id := DllCall("GetUserDefaultUILanguage", "UShort") & 0x3FF     ; primary language id
+    return id = 0x26 ? "lv" : id = 0x19 ? "ru" : "en"
+}
+
+Tr(key, args*) {
+    static tabs := 0
+    if !tabs
+        tabs := I18nTables()
+    s := key
+    if (SubStr(key, 1, 1) = "@") {                   ; long message: [ru, lv, en]
+        if tabs.Has(key)
+            s := tabs[key][LANG = "lv" ? 2 : LANG = "en" ? 3 : 1]
+    } else if (LANG != "ru" && tabs.Has(key))        ; short text, the Russian text is the key: [lv, en]
+        s := tabs[key][LANG = "lv" ? 1 : 2]
+    return args.Length ? Format(s, args*) : s
+}
+
+I18nTables() {
+    t := Map()
+    ; ---- short texts: Russian → [Latvian, English] ----
+    t["Блокировка экрана"] := ["Ekrāna bloķēšana", "Screen lock"]
+    t["{1} мин"] := ["{1} min", "{1} min"]
+    t["{1} ч"] := ["{1} st.", "{1} h"]
+    t["{1} в {2}"] := ["{1} plkst. {2}", "{1} at {2}"]
+    t["Ничего не делать"] := ["Neko nedarīt", "Do nothing"]
+    t["Сон"] := ["Miega režīms", "Sleep"]
+    t["Гибернация"] := ["Hibernēt", "Hibernate"]
+    t["Выключить"] := ["Izslēgt", "Shut down"]
+    t["Выключить полностью"] := ["Izslēgt pilnībā", "Shut down fully"]
+    t["Выключить (не полностью)"] := ["Izslēgt (ne pilnībā)", "Shut down (not fully)"]
+    t["сеть: {1}, батарея: {2}"] := ["tīkls: {1}, akumulators: {2}", "plugged in: {1}, battery: {2}"]
+    t["Крышка:"] := ["Vāks:", "Lid:"]
+    t["Быстрый запуск:"] := ["Ātrā startēšana:", "Fast startup:"]
+    t["включён"] := ["ieslēgta", "on"]
+    t["выключен"] := ["izslēgta", "off"]
+    t["Включён"] := ["Ieslēgta", "On"]
+    t["Выключен"] := ["Izslēgta", "Off"]
+    t["Быстрый запуск Windows:"] := ["Windows ātrā startēšana:", "Windows fast startup:"]
+    t["Быстрый запуск Windows: {1}"] := ["Windows ātrā startēšana: {1}", "Windows fast startup: {1}"]
+    t["(задано групповой политикой)"] := ["(noteikts ar grupas politiku)", "(set by group policy)"]
+    t["(в настройке включён, но гибернация выключена — не действует)"] := ["(iestatījumā ieslēgta, bet hibernācija izslēgta — nedarbojas)", "(on in settings, but hibernation is off — no effect)"]
+    t["Что делать при закрытии крышки:"] := ["Ko darīt, aizverot vāku:", "When the lid is closed:"]
+    t["включена"] := ["ieslēgta", "on"]
+    t["выключена до {1}"] := ["izslēgta līdz {1}", "off until {1}"]
+    t["выключена без срока"] := ["izslēgta bez termiņa", "off, no time limit"]
+    t["Показать поверх окон"] := ["Rādīt virs logiem", "Show on top"]
+    t["Выключить блокировку (без срока)"] := ["Izslēgt bloķēšanu (bez termiņa)", "Turn the lock off (no time limit)"]
+    t["Включить блокировку"] := ["Ieslēgt bloķēšanu", "Turn the lock on"]
+    t["Снять на {1}"] := ["Izslēgt uz {1}", "Off for {1}"]
+    t["Закрыть кнопку (до следующего входа)"] := ["Aizvērt logrīku (līdz nākamajai pieteikšanās reizei)", "Close the widget (until next sign-in)"]
+    t["Календарь: сегодня"] := ["Kalendārs: šodiena", "Calendar: today"]
+    t["Проверить обновление (версия {1})"] := ["Pārbaudīt atjauninājumu (versija {1})", "Check for update (version {1})"]
+    t["Включить блокировку сейчас"] := ["Ieslēgt bloķēšanu tagad", "Turn the lock on now"]
+    t["Снять блокировку без срока"] := ["Izslēgt bloķēšanu bez termiņa", "Turn the lock off, no time limit"]
+    t[" (непрозрачный)"] := [" (necaurspīdīgs)", " (opaque)"]
+    t[" (почти невидимый)"] := [" (gandrīz neredzams)", " (almost invisible)"]
+    t["Плавно: Ctrl + колесо мыши"] := ["Vienmērīgi: Ctrl + peles ritenītis", "Smoothly: Ctrl + mouse wheel"]
+    t["Прозрачность фона"] := ["Fona caurspīdīgums", "Background transparency"]
+    t["Кнопка {1}: {2} — изменить…"] := ["Poga {1}: {2} — mainīt…", "Button {1}: {2} — change…"]
+    t["Вернуть {1} / {2} / {3}"] := ["Atjaunot {1} / {2} / {3}", "Reset to {1} / {2} / {3}"]
+    t["Подсказка: правая кнопка мыши по кнопке времени"] := ["Padoms: labā peles poga uz laika pogas", "Tip: right-click a time button"]
+    t["Время кнопок"] := ["Pogu laiki", "Button times"]
+    t["Включать блокировку после перезагрузки"] := ["Ieslēgt bloķēšanu pēc restartēšanas", "Turn the lock on after a restart"]
+    t["Поверх всех окон"] := ["Virs visiem logiem", "Always on top"]
+    t["Запускать вместе с Windows"] := ["Palaist kopā ar Windows", "Start with Windows"]
+    t["Закрыть (до следующего входа в Windows)"] := ["Aizvērt (līdz nākamajai pieteikšanās reizei Windows)", "Close (until next Windows sign-in)"]
+    t["Удалить с компьютера…"] := ["Noņemt no datora…", "Remove from this PC…"]
+    t["Блокировка экрана — кнопка {1}"] := ["Ekrāna bloķēšana — poga {1}", "Screen lock — button {1}"]
+    t["Кнопка {1} сейчас снимает блокировку на {2}."] := ["Poga {1} pašlaik izslēdz bloķēšanu uz {2}.", "Button {1} now turns the lock off for {2}."]
+    t["На сколько снимать:"] := ["Uz cik ilgu izslēgt:", "Turn off for:"]
+    t["минуты"] := ["minūtes", "minutes"]
+    t["часы"] := ["stundas", "hours"]
+    t["ОК"] := ["Labi", "OK"]
+    t["Отмена"] := ["Atcelt", "Cancel"]
+    t["Введите число больше нуля."] := ["Ievadiet skaitli, kas lielāks par nulli.", "Enter a number greater than zero."]
+    t["Не больше 30 дней (720 часов)."] := ["Ne vairāk kā 30 dienas (720 stundas).", "No more than 30 days (720 hours)."]
+    t["Блокировка вкл."] := ["Bloķēšana iesl.", "Lock on"]
+    t["Блокировка выкл."] := ["Bloķēšana izsl.", "Lock off"]
+    t["Пароль после {1} мин простоя"] := ["Parole pēc {1} min dīkstāves", "Password after {1} min idle"]
+    t["Пароль после простоя"] := ["Parole pēc dīkstāves", "Password after idle time"]
+    t["Выкл. ещё {1}"] := ["Izsl. vēl {1}", "Off for {1} more"]
+    t["Вернётся в {1}"] := ["Atgriezīsies plkst. {1}", "Back at {1}"]
+    t["Вернётся завтра в {1}"] := ["Atgriezīsies rīt plkst. {1}", "Back tomorrow at {1}"]
+    t["Вернётся {1} в {2}"] := ["Atgriezīsies {1} plkst. {2}", "Back on {1} at {2}"]
+    t["Без срока · нажмите, чтобы включить"] := ["Bez termiņa · nospiediet, lai ieslēgtu", "No time limit · click to turn on"]
+    t["Снять на:"] := ["Izslēgt uz:", "Off for:"]
+    t["Диск C:"] := ["Disks C:", "Drive C:"]
+    t["нет данных"] := ["nav datu", "no data"]
+    t["{1} / {2} ГБ"] := ["{1} / {2} GB", "{1} / {2} GB"]
+    t["Неделя {1}"] := ["{1}. nedēļa", "Week {1}"]
+    t["Нед"] := ["Ned.", "Wk"]
+    ; ---- long messages: id → [Russian, Latvian, English] ----
+    t["@install_ask"] := ["Установить кнопку «Блокировка экрана» на этот компьютер?`n`nОна скопируется в вашу папку программ и будет сама запускаться при входе в Windows.`n`n«Нет» — просто открыть без установки."
+        , "Instalēt “Ekrāna bloķēšanu” šajā datorā?`n`nTā tiks nokopēta jūsu programmu mapē un pati palaidīsies, piesakoties Windows.`n`n“Nē” — vienkārši atvērt bez instalēšanas."
+        , "Install “Screen lock” on this PC?`n`nIt will be copied to your programs folder and will start by itself when you sign in to Windows.`n`n“No” — just open it without installing."]
+    t["@install_done"] := ["Готово. Кнопка установлена и будет запускаться вместе с Windows.`n`nПеретаскивайте её мышкой за край. Настройки — правой кнопкой мыши."
+        , "Gatavs. Logrīks instalēts un palaidīsies kopā ar Windows.`n`nPārvietojiet to ar peli aiz malas. Iestatījumi — ar labo peles pogu."
+        , "Done. The widget is installed and will start with Windows.`n`nDrag it by its edge with the mouse. Settings: right mouse button."]
+    t["@install_fail"] := ["Не удалось установить:`n{1}", "Neizdevās instalēt:`n{1}", "Could not install:`n{1}"]
+    t["@upd_only_installed"] := ["Обновление работает только у установленного виджета.", "Atjaunināšana darbojas tikai instalētam logrīkam.", "Updating works only for the installed widget."]
+    t["@upd_latest"] := ["Новых версий нет.`n`nУ вас версия {1}, на GitHub последняя — {2}.`nПроверено {3}."
+        , "Jaunu versiju nav.`n`nJums ir versija {1}, jaunākā GitHub — {2}.`nPārbaudīts {3}."
+        , "No new versions.`n`nYou have version {1}, the latest on GitHub is {2}.`nChecked {3}."]
+    t["@upd_offline"] := ["Проверить не удалось: нет связи с GitHub.`n`nПопытка {1}. У вас версия {2}.`nПроверьте интернет и нажмите стрелку ещё раз."
+        , "Neizdevās pārbaudīt: nav savienojuma ar GitHub.`n`nMēģinājums {1}. Jums ir versija {2}.`nPārbaudiet interneta savienojumu un nospiediet bultiņu vēlreiz."
+        , "Could not check: no connection to GitHub.`n`nAttempt {1}. You have version {2}.`nCheck the internet connection and click the arrow again."]
+    t["@upd_badfile"] := ["На GitHub лежит файл, который не прошёл проверку, поэтому он не установлен.`n`nОставлена ваша версия {1}. Проверено {2}."
+        , "GitHub esošais fails neizturēja pārbaudi, tāpēc tas netika instalēts.`n`nAtstāta jūsu versija {1}. Pārbaudīts {2}."
+        , "The file on GitHub did not pass the check, so it was not installed.`n`nYour version {1} is kept. Checked {2}."]
+    t["@upd_done"] := ["Установлена новая версия {1}{2}.`n`nОбновлено с GitHub {3}.", "Instalēta jaunā versija {1}{2}.`n`nAtjaunināts no GitHub {3}.", "New version {1} installed{2}.`n`nUpdated from GitHub {3}."]
+    t["@upd_was"] := [" (была {1})", " (bija {1})", " (was {1})"]
+    t["@uninst_ask"] := ["Удалить кнопку «Блокировка экрана» с этого компьютера?`n`nАвтоблокировка экрана будет включена."
+        , "Noņemt “Ekrāna bloķēšanu” no šī datora?`n`nAutomātiskā ekrāna bloķēšana tiks ieslēgta."
+        , "Remove “Screen lock” from this PC?`n`nAutomatic screen lock will be turned on."]
+    t["@uninst_done"] := ["Кнопка удалена, автоблокировка включена.", "Logrīks noņemts, automātiskā bloķēšana ieslēgta.", "The widget is removed, automatic lock is on."]
+    t["@lidtask_ask"] := ["Крышка: «Выключить полностью».`n`nWindows выключает ноутбук по крышке, только пока экран включён. Если экран уже успел погаснуть сам, ноутбук с закрытой крышкой остаётся в ждущем режиме, иногда на часы.`n`nПоставить защиту, чтобы закрытая крышка выключала ноутбук всегда?`nWindows один раз спросит разрешение администратора."
+        , "Vāks: “Izslēgt pilnībā”.`n`nWindows izslēdz klēpjdatoru, aizverot vāku, tikai kamēr ekrāns ir ieslēgts. Ja ekrāns jau pats ir nodzisis, klēpjdators ar aizvērtu vāku paliek gaidstāves režīmā, dažreiz stundām ilgi.`n`nUzstādīt aizsardzību, lai aizvērts vāks vienmēr izslēgtu klēpjdatoru?`nWindows vienreiz prasīs administratora atļauju."
+        , "Lid: “Shut down fully”.`n`nWindows shuts the laptop down on lid close only while the screen is on. If the screen has already turned off by itself, the laptop with the lid closed stays in standby, sometimes for hours.`n`nInstall a safeguard so that closing the lid always shuts the laptop down?`nWindows will ask for administrator permission once."]
+    t["@lidtask_ok"] := ["Защита крышки поставлена: закрытая крышка выключает ноутбук всегда.", "Vāka aizsardzība uzstādīta: aizvērts vāks vienmēr izslēdz klēpjdatoru.", "Lid safeguard installed: closing the lid always shuts the laptop down."]
+    t["@lidtask_fail"] := ["Защита крышки не поставлена. Ещё раз: строка «Крышка» → «Выключить полностью».", "Vāka aizsardzība nav uzstādīta. Vēlreiz: rinda “Vāks” → “Izslēgt pilnībā”.", "Lid safeguard not installed. To try again: the “Lid” row → “Shut down fully”."]
+    t["@tray_updated"] := ["Обновлено до версии {1}", "Atjaunināts uz versiju {1}", "Updated to version {1}"]
+    t["@tray_relocked"] := ["Блокировка снова включена после перезагрузки.", "Pēc restartēšanas bloķēšana atkal ieslēgta.", "The lock is on again after the restart."]
+    t["@lid_policy_ask"] := ["Действие крышки закреплено политикой Windows, поэтому обычная настройка не действует.`n`nСнять закрепление и записать «{1}» напрямую?`n`nWindows спросит разрешение администратора. Если Windows ещё помнит старое закрепление, новое действие заработает после перезагрузки."
+        , "Vāka darbību nosaka Windows politika, tāpēc parastais iestatījums nedarbojas.`n`nNoņemt šo ierobežojumu un ierakstīt “{1}” tieši?`n`nWindows prasīs administratora atļauju. Ja Windows vēl atceras veco ierobežojumu, jaunā darbība sāks darboties pēc restartēšanas."
+        , "The lid action is pinned by a Windows policy, so the normal setting has no effect.`n`nRemove the pin and write “{1}” directly?`n`nWindows will ask for administrator permission. If Windows still remembers the old pin, the new action will work after a restart."]
+    t["@lid_written"] := ["Крышка: «{1}» записано. Если Windows ещё помнит старое закрепление, заработает после перезагрузки.", "Vāks: “{1}” ierakstīts. Ja Windows vēl atceras veco ierobežojumu, tas sāks darboties pēc restartēšanas.", "Lid: “{1}” written. If Windows still remembers the old pin, it will work after a restart."]
+    t["@lid_rejected"] := ["Windows не приняла настройку «{1}».", "Windows nepieņēma iestatījumu “{1}”.", "Windows did not accept the setting “{1}”."]
+    t["@lid_rejected_policy"] := ["`n`nЗакрепление политикой осталось (разрешение администратора не дали?).", "`n`nPolitikas ierobežojums palika (administratora atļauja netika dota?).", "`n`nThe policy pin remains (administrator permission not given?)."]
+    t["@lid_nothing"] := ["Крышка: «Ничего не делать». Блокировка снята без срока.", "Vāks: “Neko nedarīt”. Bloķēšana izslēgta bez termiņa.", "Lid: “Do nothing”. The lock is off with no time limit."]
+    t["@fs_on_ask"] := ["Включить «Быстрый запуск» Windows?`n`nКомпьютер будет загружаться быстрее, но «Выключить» перестанет выключать его полностью: часть системы сохраняется на диск."
+        , "Ieslēgt Windows “Ātro startēšanu”?`n`nDators ielādēsies ātrāk, bet “Izslēgt” vairs neizslēgs to pilnībā: daļa sistēmas tiek saglabāta diskā."
+        , "Turn on Windows “Fast startup”?`n`nThe computer will start faster, but “Shut down” will no longer shut it down fully: part of the system is saved to disk."]
+    t["@fs_need_hib"] := ["`n`nДля этого будет включена и гибернация (файл hiberfil.sys на диске C).", "`n`nŠim nolūkam tiks ieslēgta arī hibernācija (fails hiberfil.sys diskā C).", "`n`nHibernation will be turned on for this too (file hiberfil.sys on drive C)."]
+    t["@fs_off_ask"] := ["Отключить «Быстрый запуск» Windows?`n`nТогда «Выключить» (и закрытие крышки с действием «Выключить») выключает ноутбук полностью."
+        , "Izslēgt Windows “Ātro startēšanu”?`n`nTad “Izslēgt” (un vāka aizvēršana ar darbību “Izslēgt”) izslēgs klēpjdatoru pilnībā."
+        , "Turn off Windows “Fast startup”?`n`nThen “Shut down” (and closing the lid with the action “Shut down”) shuts the laptop down fully."]
+    t["@uac_note"] := ["`n`nWindows спросит разрешение администратора.", "`n`nWindows prasīs administratora atļauju.", "`n`nWindows will ask for administrator permission."]
+    t["@fs_on_done"] := ["«Быстрый запуск» включён.", "“Ātrā startēšana” ieslēgta.", "“Fast startup” is on."]
+    t["@fs_off_done"] := ["«Быстрый запуск» отключён: выключение теперь полное.", "“Ātrā startēšana” izslēgta: tagad izslēgšana ir pilnīga.", "“Fast startup” is off: shutting down is now full."]
+    t["@fs_fail"] := ["Не получилось (разрешение администратора не дали?).`n`nСейчас «Быстрый запуск» {1}.", "Neizdevās (administratora atļauja netika dota?).`n`nPašlaik “Ātrā startēšana” ir {1}.", "It did not work (administrator permission not given?).`n`n“Fast startup” is now {1}."]
+    return t
 }
 
 ; ======================= settings (same file format as the C# build) =======================
@@ -397,6 +546,7 @@ class Cfg {
     static OffBoot := 0            ; boot stamp (UTC yyyyMMddHHmm) of the Windows session in which the lock was switched off
     static RelockAfterBoot := 1    ; after a restart the lock always comes back on
     static LidTaskAsked := 0       ; version of the lid task we already offered at start (asked once per version)
+    static Lang := ""              ; interface language ru / lv / en ("" = not chosen yet: the language of Windows)
     static Slots := [DEFAULT_SLOTS[1], DEFAULT_SLOTS[2], DEFAULT_SLOTS[3]]
 
     static Load() {
@@ -408,6 +558,10 @@ class Cfg {
                 if !p
                     continue
                 k := Trim(SubStr(A_LoopField, 1, p - 1)), v := Trim(SubStr(A_LoopField, p + 1))
+                if (k = "Lang") {
+                    this.Lang := v
+                    continue
+                }
                 if !IsInteger(v)
                     continue
                 switch k {
@@ -428,6 +582,8 @@ class Cfg {
                             this.Slots[Integer(SubStr(k, 5))] := n
                 }
             }
+            if (this.Lang = "")      ; installed before 3.8 (no language saved): it was Russian, keep it; new installs take the language of Windows
+                this.Lang := "ru"
         }
     }
 
@@ -440,7 +596,7 @@ class Cfg {
                 . "`r`nSlot1=" this.Slots[1] "`r`nSlot2=" this.Slots[2] "`r`nSlot3=" this.Slots[3]
                 . "`r`nLastUpdateCheck=" this.LastUpdateCheck "`r`nTrayPromoted=" this.TrayPromoted
                 . "`r`nOffBoot=" this.OffBoot "`r`nRelockAfterBoot=" this.RelockAfterBoot
-                . "`r`nLidTaskAsked=" this.LidTaskAsked "`r`n")
+                . "`r`nLidTaskAsked=" this.LidTaskAsked "`r`nLang=" this.Lang "`r`n")
             f.Close()
         }
     }
@@ -506,6 +662,32 @@ IsoWeek(d) {
     return (Integer(FormatTime(th, "YDay")) - 1) // 7 + 1
 }
 
+; month title, weekday heads and the date line under the calendar in the chosen language
+CalMonth(m) {
+    static lv := ["Janvāris", "Februāris", "Marts", "Aprīlis", "Maijs", "Jūnijs", "Jūlijs", "Augusts", "Septembris", "Oktobris", "Novembris", "Decembris"]
+    static en := ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    return LANG = "lv" ? lv[m] : LANG = "en" ? en[m] : MONTHS[m]
+}
+
+CalDow(i) {
+    static lv := ["Pr", "Ot", "Tr", "Ce", "Pk", "Se", "Sv"], en := ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    return LANG = "lv" ? lv[i] : LANG = "en" ? en[i] : DOW[i]
+}
+
+; "Пятница, 11 декабря" / "Piektdiena, 11. decembris" / "Friday, 11 December"
+CalFooter(d) {
+    static lv := ["pirmdiena", "otrdiena", "trešdiena", "ceturtdiena", "piektdiena", "sestdiena", "svētdiena"]
+    static en := ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    w := DowMon0(d) + 1, day := Integer(SubStr(d, 7, 2)), m := Integer(SubStr(d, 5, 2))
+    if (LANG = "lv")
+        s := lv[w] ", " day ". " StrLower(CalMonth(m))
+    else if (LANG = "en")
+        s := en[w] ", " day " " CalMonth(m)
+    else
+        s := DOW_LONG[w] ", " day " " MONTHS_GEN[m]
+    return StrUpper(SubStr(s, 1, 1)) SubStr(s, 2)
+}
+
 ; ======================= time helpers (.NET ticks, UTC) =======================
 UtcTicksNow() => DateDiff(A_NowUTC, "16010101000000", "Seconds") * 10000000 + TICKS_1601
 UtcOffsetSec() => Round(DateDiff(A_Now, A_NowUTC, "Seconds") / 60) * 60
@@ -521,18 +703,18 @@ Left2(sec) {
 ; ---------- timer-button durations ----------
 SlotLabel(m) {          ; short text on the button
     if (m < 60)
-        return m " мин"
+        return Tr("{1} мин", m)
     if (Mod(m, 60) = 0)
-        return (m // 60) " ч"
-    return (m // 60) ":" Format("{:02}", Mod(m, 60)) " ч"
+        return Tr("{1} ч", m // 60)
+    return Tr("{1} ч", (m // 60) ":" Format("{:02}", Mod(m, 60)))
 }
 
 SlotLong(m) {           ; text for menus and the input box
     h := m // 60, mm := Mod(m, 60), s := ""
     if h
-        s := h " ч"
+        s := Tr("{1} ч", h)
     if mm
-        s .= (s ? " " : "") mm " мин"
+        s .= (s ? " " : "") Tr("{1} мин", mm)
     return s
 }
 
@@ -786,20 +968,16 @@ LidTaskInstall() {
 LidTaskOffer(reason) {
     if LidTaskOk()
         return true
-    r := MsgBox("Крышка: «Выключить полностью».`n`n"
-        . "Windows выключает ноутбук по крышке, только пока экран включён. Если экран уже успел погаснуть сам, "
-        . "ноутбук с закрытой крышкой остаётся в ждущем режиме, иногда на часы.`n`n"
-        . "Поставить защиту, чтобы закрытая крышка выключала ноутбук всегда?`n"
-        . "Windows один раз спросит разрешение администратора.", APP_TITLE, "YesNo Icon?")
+    r := MsgBox(Tr("@lidtask_ask"), Tr(APP_TITLE), "YesNo Icon?")
     if (r != "Yes") {
         Log("задача крышки: «Нет» (" reason ")")
         return false
     }
     ok := LidTaskInstall()
     if ok
-        TrayTip("Защита крышки поставлена: закрытая крышка выключает ноутбук всегда.", APP_TITLE, "Iconi")
+        TrayTip(Tr("@lidtask_ok"), Tr(APP_TITLE), "Iconi")
     else
-        TrayTip("Защита крышки не поставлена. Ещё раз: строка «Крышка» → «Выключить полностью».", APP_TITLE, "Icon!")
+        TrayTip(Tr("@lidtask_fail"), Tr(APP_TITLE), "Icon!")
     return ok
 }
 
@@ -1031,6 +1209,7 @@ class Widget {
     ; calendar (top part)
     static CAL_H := 294                                ; height of the calendar part, 96-DPI pixels
     static diskFree := -1, diskTotal := 0, rDisk := [0, 0, 0, 0]   ; drive C, bytes (read every 5 s)
+    static rLang := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]     ; language buttons LV / RU / ENG (top right)
     static today := "", shownY := 0, shownM := 0
     static rPrev := [0, 0, 0, 0], rNext := [0, 0, 0, 0], rTitle := [0, 0, 0, 0]
     static fBig := 0, fMonth := 0, fDay := 0, fDayB := 0, fWeek := 0
@@ -1039,6 +1218,7 @@ class Widget {
 
     static Start() {
         Cfg.Load()
+        SetLang(Cfg.Lang)
         Gp.Start()
         this.sc := A_ScreenDPI / 96
         this.hasLid := LidPresent()
@@ -1127,9 +1307,9 @@ class Widget {
         if Updater.ReportManualUpdate(v)        ; updated by the arrow: a window with old/new version and time
             Log("обновление вручную: установлена " v)
         else if (v != "")
-            TrayTip("Обновлено до версии " v, APP_TITLE, "Iconi")
+            TrayTip(Tr("@tray_updated", v), Tr(APP_TITLE), "Iconi")
         else if relocked
-            TrayTip("Блокировка снова включена после перезагрузки.", APP_TITLE, "Iconi")
+            TrayTip(Tr("@tray_relocked"), Tr(APP_TITLE), "Iconi")
         SetTimer(ObjBindMethod(this, "PromoteTrayIcon"), -10000)
         SetTimer(ObjBindMethod(this, "PromoteTrayIcon"), -60000)
         if this.hasLid
@@ -1314,30 +1494,30 @@ class Widget {
         self := this                      ; used inside the nested functions below
         cur := Cfg.Slots[i]
         inHours := Mod(cur, 60) = 0
-        d := Gui("+AlwaysOnTop -MinimizeBox -MaximizeBox", APP_TITLE " — кнопка " i)
+        d := Gui("+AlwaysOnTop -MinimizeBox -MaximizeBox", Tr("Блокировка экрана — кнопка {1}", i))
         this.slotDlg := d
         d.SetFont("s10", "Segoe UI")
         d.MarginX := 16, d.MarginY := 14
-        d.AddText("xm", "Кнопка " i " сейчас снимает блокировку на " SlotLong(cur) ".")
-        d.AddText("xm y+12", "На сколько снимать:")
+        d.AddText("xm", Tr("Кнопка {1} сейчас снимает блокировку на {2}.", i, SlotLong(cur)))
+        d.AddText("xm y+12", Tr("На сколько снимать:"))
         num := d.AddEdit("xm y+6 w90 Number Limit5", inHours ? cur // 60 : cur)
         d.AddUpDown("Range1-43200 0x80", inHours ? cur // 60 : cur)     ; 0x80 = no thousands separator
-        rMin := d.AddRadio("x+14 yp+4" (inHours ? "" : " Checked"), "минуты")
-        rHour := d.AddRadio("x+12 yp" (inHours ? " Checked" : ""), "часы")
+        rMin := d.AddRadio("x+14 yp+4" (inHours ? "" : " Checked"), Tr("минуты"))
+        rHour := d.AddRadio("x+12 yp" (inHours ? " Checked" : ""), Tr("часы"))
         err := d.AddText("xm y+14 w300 cC03030", "")
-        ok := d.AddButton("xm y+6 w100 Default", "ОК")
-        cancel := d.AddButton("x+10 yp w100", "Отмена")
+        ok := d.AddButton("xm y+6 w100 Default", Tr("ОК"))
+        cancel := d.AddButton("x+10 yp w100", Tr("Отмена"))
 
         close := (*) => (self.slotDlg := 0, d.Destroy())
         save(*) {
             n := IsInteger(num.Value) ? Integer(num.Value) : 0
             mins := rHour.Value ? n * 60 : n
             if (n < 1) {
-                err.Value := "Введите число больше нуля."
+                err.Value := Tr("Введите число больше нуля.")
                 return
             }
             if (mins > MAX_SLOT_MIN) {
-                err.Value := "Не больше 30 дней (720 часов)."
+                err.Value := Tr("Не больше 30 дней (720 часов).")
                 return
             }
             Cfg.Slots[i] := mins
@@ -1366,40 +1546,41 @@ class Widget {
 
     static StatusText() {
         if this.isOn
-            return "включена"
+            return Tr("включена")
         if (Cfg.OffUntilUtc > 0)
-            return "выключена до " FormatTime(TicksToLocal(Cfg.OffUntilUtc), "HH:mm")
-        return "выключена без срока"
+            return Tr("выключена до {1}", FormatTime(TicksToLocal(Cfg.OffUntilUtc), "HH:mm"))
+        return Tr("выключена без срока")
     }
 
     static UpdateTray(force := false) {
         if A_IconHidden
             return
-        A_IconTip := APP_TITLE ": " this.StatusText()
-        key := this.isOn "|" Cfg.OffSlot "|" Cfg.Slots[1] "|" Cfg.Slots[2] "|" Cfg.Slots[3]
+        A_IconTip := Tr(APP_TITLE) ": " this.StatusText()
+        key := LANG "|" this.isOn "|" Cfg.OffSlot "|" Cfg.Slots[1] "|" Cfg.Slots[2] "|" Cfg.Slots[3]
         if (!force && key = this.trayKey)
             return
         this.trayKey := key
         TraySetIcon("HICON:" this.MakeIcon(this.isOn))
         m := A_TrayMenu
         m.Delete()
-        m.Add("Показать поверх окон", (*) => this.BringToFront())
-        m.Default := "Показать поверх окон"
+        show := Tr("Показать поверх окон")
+        m.Add(show, (*) => this.BringToFront())
+        m.Default := show
         m.ClickCount := 1
         m.Add()
         if this.isOn
-            m.Add("Выключить блокировку (без срока)", (*) => this.DoOff(0))
+            m.Add(Tr("Выключить блокировку (без срока)"), (*) => this.DoOff(0))
         else
-            m.Add("Включить блокировку", (*) => this.DoOn())
+            m.Add(Tr("Включить блокировку"), (*) => this.DoOn())
         Loop 3 {
             i := A_Index
-            name := "Снять на " SlotLong(Cfg.Slots[i]) Format("{:" i "}", "")   ; trailing spaces keep equal names apart
+            name := Tr("Снять на {1}", SlotLong(Cfg.Slots[i])) Format("{:" i "}", "")   ; trailing spaces keep equal names apart
             m.Add(name, this.TraySlot.Bind(this, i))
             if (!this.isOn && Cfg.OffSlot = i)
                 m.Check(name)
         }
         m.Add()
-        m.Add("Закрыть кнопку (до следующего входа)", (*) => ExitApp())
+        m.Add(Tr("Закрыть кнопку (до следующего входа)"), (*) => ExitApp())
     }
 
     static TraySlot(i, *) => this.DoOff(i)
@@ -1481,55 +1662,71 @@ class Widget {
 
     static ShowMenu() {
         m := Menu()
-        m.Add("Календарь: сегодня", (*) => this.GoToday())
-        m.Add("Проверить обновление (версия " APP_VER ")", (*) => SetTimer(ObjBindMethod(Updater, "Manual"), -1))
+        m.Add(Tr("Календарь: сегодня"), (*) => this.GoToday())
+        m.Add(Tr("Проверить обновление (версия {1})", APP_VER), (*) => SetTimer(ObjBindMethod(Updater, "Manual"), -1))
         m.Add()
-        m.Add("Включить блокировку сейчас", (*) => this.DoOn())
-        m.Add("Снять блокировку без срока", (*) => this.DoOff(0))
+        nOn := Tr("Включить блокировку сейчас"), nOff := Tr("Снять блокировку без срока")
+        m.Add(nOn, (*) => this.DoOn())
+        m.Add(nOff, (*) => this.DoOff(0))
         if this.isOn
-            m.Disable("Включить блокировку сейчас")
+            m.Disable(nOn)
         if !(this.isOn || Cfg.OffUntilUtc != 0)
-            m.Disable("Снять блокировку без срока")
+            m.Disable(nOff)
         m.Add()
-        tr := Menu()
+        trMenu := Menu()
         for lv in [0, 20, 40, 60, 80, 95] {
-            name := lv "%" (lv = 0 ? " (непрозрачный)" : lv = 95 ? " (почти невидимый)" : "")
-            tr.Add(name, this.MenuTr.Bind(this, lv))
+            name := lv "%" (lv = 0 ? Tr(" (непрозрачный)") : lv = 95 ? Tr(" (почти невидимый)") : "")
+            trMenu.Add(name, this.MenuTr.Bind(this, lv))
             if (Cfg.Transparency = lv)
-                tr.Check(name)
+                trMenu.Check(name)
         }
-        tr.Add()
-        tr.Add("Плавно: Ctrl + колесо мыши", (*) => 0)
-        tr.Disable("Плавно: Ctrl + колесо мыши")
-        m.Add("Прозрачность фона", tr)
+        trMenu.Add()
+        hint := Tr("Плавно: Ctrl + колесо мыши")
+        trMenu.Add(hint, (*) => 0)
+        trMenu.Disable(hint)
+        m.Add(Tr("Прозрачность фона"), trMenu)
         sl := Menu()
         Loop 3
-            sl.Add("Кнопка " A_Index ": " SlotLong(Cfg.Slots[A_Index]) " — изменить…", this.EditSlot.Bind(this, A_Index))
+            sl.Add(Tr("Кнопка {1}: {2} — изменить…", A_Index, SlotLong(Cfg.Slots[A_Index])), this.EditSlot.Bind(this, A_Index))
         sl.Add()
-        sl.Add("Вернуть 1 ч / 7 ч / 24 ч", (*) => this.ResetSlots())
-        sl.Add("Подсказка: правая кнопка мыши по кнопке времени", (*) => 0)
-        sl.Disable("Подсказка: правая кнопка мыши по кнопке времени")
-        m.Add("Время кнопок", sl)
+        sl.Add(Tr("Вернуть {1} / {2} / {3}", SlotLabel(DEFAULT_SLOTS[1]), SlotLabel(DEFAULT_SLOTS[2]), SlotLabel(DEFAULT_SLOTS[3])), (*) => this.ResetSlots())
+        hint := Tr("Подсказка: правая кнопка мыши по кнопке времени")
+        sl.Add(hint, (*) => 0)
+        sl.Disable(hint)
+        m.Add(Tr("Время кнопок"), sl)
         fs := Menu()
         this.AddFastItems(fs, false)
-        m.Add("Быстрый запуск Windows: " this.FastText(), fs)
-        m.Add("Включать блокировку после перезагрузки", (*) => this.ToggleRelock())
+        m.Add(Tr("Быстрый запуск Windows: {1}", this.FastText()), fs)
+        nRelock := Tr("Включать блокировку после перезагрузки"), nTop := Tr("Поверх всех окон"), nAuto := Tr("Запускать вместе с Windows")
+        m.Add(nRelock, (*) => this.ToggleRelock())
         if Cfg.RelockAfterBoot
-            m.Check("Включать блокировку после перезагрузки")
-        m.Add("Поверх всех окон", (*) => this.ToggleTop())
+            m.Check(nRelock)
+        m.Add(nTop, (*) => this.ToggleTop())
         if Cfg.TopMost
-            m.Check("Поверх всех окон")
-        m.Add("Запускать вместе с Windows", (*) => this.ToggleAuto())
+            m.Check(nTop)
+        m.Add(nAuto, (*) => this.ToggleAuto())
         if IsAutostart()
-            m.Check("Запускать вместе с Windows")
+            m.Check(nAuto)
         m.Add()
-        m.Add("Закрыть (до следующего входа в Windows)", (*) => ExitApp())
+        m.Add(Tr("Закрыть (до следующего входа в Windows)"), (*) => ExitApp())
         if FileExist(INSTALLED_SCRIPT)
-            m.Add("Удалить с компьютера…", (*) => this.MenuUninstall())
+            m.Add(Tr("Удалить с компьютера…"), (*) => this.MenuUninstall())
         m.Show()
     }
 
     static MenuTr(lv, *) => this.SetTransparency(lv)
+
+    ; ---------- interface language (round flag buttons top right) ----------
+    static SetLanguage(code) {
+        if (code = LANG)
+            return
+        Cfg.Lang := code
+        Cfg.Save()
+        SetLang(code)
+        Log("язык интерфейса: " code)
+        this.UpdateTray(true)
+        this.Render()
+    }
 
     ; ---------- laptop lid ----------
     ; Reads the real Windows state: fast startup on every PC, lid action on laptops.
@@ -1541,25 +1738,29 @@ class Widget {
         this.lidAC := ac, this.lidDC := dc
     }
 
-    static FastText() => this.fastOn ? "включён" : "выключен"
+    static FastText() => this.fastOn ? Tr("включён") : Tr("выключен")
 
     ; Fast startup choice "Включён / Выключен": the check mark is the real Windows state, read just now.
     static AddFastItems(m, header) {
         this.ReadLid()
         if header {
-            m.Add("Быстрый запуск Windows:", (*) => 0)
-            m.Disable("Быстрый запуск Windows:")
+            h := Tr("Быстрый запуск Windows:")
+            m.Add(h, (*) => 0)
+            m.Disable(h)
         }
-        m.Add("Включён", (*) => this.SetFastStartup(true))
-        m.Add("Выключен", (*) => this.SetFastStartup(false))
-        m.Check(this.fastOn ? "Включён" : "Выключен")
+        nOn := Tr("Включён"), nOff := Tr("Выключен")
+        m.Add(nOn, (*) => this.SetFastStartup(true))
+        m.Add(nOff, (*) => this.SetFastStartup(false))
+        m.Check(this.fastOn ? nOn : nOff)
         if (this.fsPolicy != "") {
-            m.Disable("Включён"), m.Disable("Выключен")
-            m.Add("(задано групповой политикой)", (*) => 0)
-            m.Disable("(задано групповой политикой)")
+            m.Disable(nOn), m.Disable(nOff)
+            note := Tr("(задано групповой политикой)")
+            m.Add(note, (*) => 0)
+            m.Disable(note)
         } else if (this.fsSetting && !this.fastOn) {
-            m.Add("(в настройке включён, но гибернация выключена — не действует)", (*) => 0)
-            m.Disable("(в настройке включён, но гибернация выключена — не действует)")
+            note := Tr("(в настройке включён, но гибернация выключена — не действует)")
+            m.Add(note, (*) => 0)
+            m.Disable(note)
         }
     }
 
@@ -1570,21 +1771,22 @@ class Widget {
     }
     static LidText() {
         if (this.lidAC != this.lidDC)
-            return "сеть: " LidName(this.lidAC) ", батарея: " LidName(this.lidDC)
+            return Tr("сеть: {1}, батарея: {2}", Tr(LidName(this.lidAC)), Tr(LidName(this.lidDC)))
         if (this.lidAC = 3)
-            return this.fastOn ? "Выключить (не полностью)" : "Выключить полностью"
-        return LidName(this.lidAC)
+            return this.fastOn ? Tr("Выключить (не полностью)") : Tr("Выключить полностью")
+        return Tr(LidName(this.lidAC))
     }
 
     static ShowLidMenu() {
         this.ReadLid()
         m := Menu()
         if this.hasLid {
-            m.Add("Что делать при закрытии крышки:", (*) => 0)
-            m.Disable("Что делать при закрытии крышки:")
-            items := [[3, "Выключить полностью"], [0, "Ничего не делать"], [1, "Сон"]]
+            h := Tr("Что делать при закрытии крышки:")
+            m.Add(h, (*) => 0)
+            m.Disable(h)
+            items := [[3, Tr("Выключить полностью")], [0, Tr("Ничего не делать")], [1, Tr("Сон")]]
             if HibernateAllowed()
-                items.Push([2, "Гибернация"])
+                items.Push([2, Tr("Гибернация")])
             for it in items {
                 m.Add(it[2], this.SetLid.Bind(this, it[1]))
                 if (this.lidAC = it[1] && this.lidDC = it[1])
@@ -1614,9 +1816,7 @@ class Widget {
             ; So, with admin rights: remove the policy key and write the value straight into the power plan in the registry.
             pol := LidPolicyExists()
             Log("крышка: обычная запись не прошла" (pol ? ", есть закрепление политикой" : ", закрепление в памяти Windows до перезагрузки"))
-            if (MsgBox("Действие крышки закреплено политикой Windows, поэтому обычная настройка не действует.`n`n"
-                . "Снять закрепление и записать «" LidName(a) "» напрямую?`n`nWindows спросит разрешение администратора. "
-                . "Если Windows ещё помнит старое закрепление, новое действие заработает после перезагрузки.", APP_TITLE, "YesNo Icon?") != "Yes") {
+            if (MsgBox(Tr("@lid_policy_ask", Tr(LidName(a))), Tr(APP_TITLE), "YesNo Icon?") != "Yes") {
                 this.ReadLid(), this.Render()
                 return
             }
@@ -1632,21 +1832,20 @@ class Widget {
             ok := ac = a && dc = a
             Log("крышка: прямая запись " (ok ? "прошла" : "не прошла") ", политика " (LidPolicyExists() ? "осталась" : "снята"))
             if ok
-                TrayTip("Крышка: «" LidName(a) "» записано. Если Windows ещё помнит старое закрепление, заработает после перезагрузки.", APP_TITLE, "Iconi")
+                TrayTip(Tr("@lid_written", Tr(LidName(a))), Tr(APP_TITLE), "Iconi")
         }
         this.ReadLid()
         Log("крышка: " LidName(a) (ok ? "" : " — Windows не приняла настройку"))
         this.Render()
         if !ok {
-            MsgBox("Windows не приняла настройку «" LidName(a) "»."
-                . (LidPolicyExists() ? "`n`nЗакрепление политикой осталось (разрешение администратора не дали?)." : ""), APP_TITLE, "Iconx")
+            MsgBox(Tr("@lid_rejected", Tr(LidName(a))) (LidPolicyExists() ? Tr("@lid_rejected_policy") : ""), Tr(APP_TITLE), "Iconx")
             return
         }
         if (a = 0) {          ; "Ничего не делать": the laptop keeps working with the lid closed, so the lock goes off without a time limit
             if this.isOn || Cfg.OffUntilUtc > 0
                 this.DoOff(0)
             Log("крышка «Ничего не делать»: блокировка снята без срока")
-            TrayTip("Крышка: «Ничего не делать». Блокировка снята без срока.", APP_TITLE, "Iconi")
+            TrayTip(Tr("@lid_nothing"), Tr(APP_TITLE), "Iconi")
         }
         if (a = 3 && this.fastOn)
             this.ToggleFastStartup()
@@ -1661,11 +1860,10 @@ class Widget {
         turnOn := !this.fastOn
         needHib := turnOn && !HibernateAllowed()
         if turnOn
-            msg := "Включить «Быстрый запуск» Windows?`n`nКомпьютер будет загружаться быстрее, но «Выключить» перестанет выключать его полностью: "
-                . "часть системы сохраняется на диск." (needHib ? "`n`nДля этого будет включена и гибернация (файл hiberfil.sys на диске C)." : "")
+            msg := Tr("@fs_on_ask") (needHib ? Tr("@fs_need_hib") : "")
         else
-            msg := "Отключить «Быстрый запуск» Windows?`n`nТогда «Выключить» (и закрытие крышки с действием «Выключить») выключает ноутбук полностью."
-        if (MsgBox(msg "`n`nWindows спросит разрешение администратора.", APP_TITLE, "YesNo Icon?") != "Yes")
+            msg := Tr("@fs_off_ask")
+        if (MsgBox(msg Tr("@uac_note"), Tr(APP_TITLE), "YesNo Icon?") != "Yes")
             return
         cmd := 'reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d ' (turnOn ? 1 : 0) ' /f'
         if needHib
@@ -1676,9 +1874,9 @@ class Widget {
         Log("быстрый запуск: просили " (turnOn ? "включить" : "отключить") ", сейчас " (this.fastOn ? "включён" : "выключен"))
         this.Render()
         if ok
-            TrayTip(turnOn ? "«Быстрый запуск» включён." : "«Быстрый запуск» отключён: выключение теперь полное.", APP_TITLE, "Iconi")
+            TrayTip(turnOn ? Tr("@fs_on_done") : Tr("@fs_off_done"), Tr(APP_TITLE), "Iconi")
         else
-            MsgBox("Не получилось (разрешение администратора не дали?).`n`nСейчас «Быстрый запуск» " (this.fastOn ? "включён" : "выключен") ".", APP_TITLE, "Icon!")
+            MsgBox(Tr("@fs_fail", this.FastText()), Tr(APP_TITLE), "Icon!")
     }
 
     static ToggleTop() {
@@ -1694,8 +1892,7 @@ class Widget {
     }
 
     static MenuUninstall() {
-        if (MsgBox("Удалить кнопку «Блокировка экрана» с этого компьютера?`n`nАвтоблокировка экрана будет включена.",
-            APP_TITLE, "YesNo Icon?") = "Yes") {
+        if (MsgBox(Tr("@uninst_ask"), Tr(APP_TITLE), "YesNo Icon?") = "Yes") {
             Uninstall(false)
             ExitApp
         }
@@ -1705,6 +1902,9 @@ class Widget {
     static In(r, x, y) => x >= r[1] && x < r[1] + r[3] && y >= r[2] && y < r[2] + r[4]
 
     static HitTest(x, y) {
+        Loop 3
+            if this.In(this.rLang[A_Index], x, y)
+                return BTN_LANG_LV + A_Index - 1
         if this.In(this.rPrev, x, y)
             return BTN_PREV
         if this.In(this.rNext, x, y)
@@ -1789,7 +1989,9 @@ class Widget {
         this.pressed := BTN_NONE
         DllCall("ReleaseCapture")
         if (was != BTN_NONE && this.HitTest(x, y) = was) {
-            if (was = BTN_PREV)
+            if (was >= BTN_LANG_LV && was <= BTN_LANG_LV + 2)
+                this.SetLanguage(["lv", "ru", "en"][was - BTN_LANG_LV + 1])
+            else if (was = BTN_PREV)
                 this.AddMonths(-1)
             else if (was = BTN_NEXT)
                 this.AddMonths(1)
@@ -1964,8 +2166,8 @@ class Widget {
         tdy := this.today
 
         pad := S(14), y := S(10)
-        this.Txt(g, "Неделя " IsoWeek(tdy), this.fBig, fg, pad, y, W - 2 * pad, S(34), 0)
-        this.Txt(g, SubStr(tdy, 1, 4), this.fSub, dim, pad, y, W - 2 * pad, S(34), 2)
+        this.Txt(g, Tr("Неделя {1}", IsoWeek(tdy)), this.fBig, fg, pad, y, W - 2 * pad - S(90), S(34), 0)
+        this.DrawLangButtons(g, W - pad + S(2), y + S(17))    ; the year stood here (it is already in the month title)
         y += S(36)
 
         rowH := S(26)
@@ -1978,17 +2180,17 @@ class Widget {
         this.Chevron(g, this.rPrev, -1, fg)
         this.Chevron(g, this.rNext, 1, fg)
         t := this.rTitle
-        this.Txt(g, MONTHS[this.shownM] " " this.shownY, this.fMonth, this.hover = BTN_TITLE ? ARGB(255, 140, 190, 255) : fg, t[1], t[2], t[3], t[4], 1)
+        this.Txt(g, CalMonth(this.shownM) " " this.shownY, this.fMonth, this.hover = BTN_TITLE ? ARGB(255, 140, 190, 255) : fg, t[1], t[2], t[3], t[4], 1)
         y += rowH + S(6)
 
         weekColW := S(36)
         cellW := (W - 2 * pad - weekColW) / 7
         cellH := S(27)
         gx := pad + weekColW
-        this.Txt(g, "Нед", this.fSub, accent, pad, y, weekColW, S(20), 1)
+        this.Txt(g, Tr("Нед"), this.fSub, accent, pad, y, weekColW, S(20), 1)
         Loop 7 {
             i := A_Index - 1
-            this.Txt(g, DOW[A_Index], this.fSub, i >= 5 ? weekend : dim, gx + i * cellW, y, cellW, S(20), 1)
+            this.Txt(g, CalDow(A_Index), this.fSub, i >= 5 ? weekend : dim, gx + i * cellW, y, cellW, S(20), 1)
         }
         y += S(22)
 
@@ -2018,9 +2220,86 @@ class Widget {
         }
         y += 6 * cellH + S(4)
 
-        line := DOW_LONG[DowMon0(tdy) + 1] ", " Integer(SubStr(tdy, 7, 2)) " " MONTHS_GEN[Integer(SubStr(tdy, 5, 2))]
-        line := StrUpper(SubStr(line, 1, 1)) SubStr(line, 2)
-        this.Txt(g, line, this.fSub, dim, pad, y, W - 2 * pad, S(28), 1)
+        this.Txt(g, CalFooter(tdy), this.fSub, dim, pad, y, W - 2 * pad, S(28), 1)
+    }
+
+    ; Round language buttons in the colours of the flags with LV / RU / ENG on them (Jan, 11.12.2026).
+    ; The chosen one has a white ring, the others are dimmed (brighter under the mouse). right = right edge, cy = centre line.
+    static DrawLangButtons(g, right, cy) {
+        S := this.S.Bind(this)
+        d := S(26), gap := S(5)
+        codes := ["lv", "ru", "en"], labels := ["LV", "RU", "ENG"]
+        x := right - 3 * d - 2 * gap
+        Loop 3 {
+            i := A_Index, btn := BTN_LANG_LV + i - 1, y := cy - d / 2
+            this.rLang[i] := [x, y, d, d]
+            this.DrawFlagCircle(g, codes[i], x, y, d)
+            active := LANG = codes[i]
+            if (!active && this.hover != btn)
+                Gp.FillEllipse(g, ARGB(115, 0, 0, 0), x, y, d, d)
+            ring := Gp.Pen(active ? ARGB(255, 255, 255, 255) : ARGB(120, 255, 255, 255), active ? S(2.2) : S(1))
+            DllCall("gdiplus\GdipDrawEllipse", "Ptr", g, "Ptr", ring, "Float", x, "Float", y, "Float", d, "Float", d)
+            DllCall("gdiplus\GdipDeletePen", "Ptr", ring)
+            this.OutlinedText(g, labels[i], x, y, d, d, i = 3 ? S(8.5) : S(10))
+            x += d + gap
+        }
+    }
+
+    static DrawFlagCircle(g, code, x, y, d) {
+        path := 0
+        DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
+        DllCall("gdiplus\GdipAddPathEllipse", "Ptr", path, "Float", x, "Float", y, "Float", d, "Float", d)
+        DllCall("gdiplus\GdipSetClipPath", "Ptr", g, "Ptr", path, "Int", 0)
+        rect(c, rx, ry, rw, rh) {
+            b := Gp.Brush(c)
+            DllCall("gdiplus\GdipFillRectangle", "Ptr", g, "Ptr", b, "Float", rx, "Float", ry, "Float", rw, "Float", rh)
+            DllCall("gdiplus\GdipDeleteBrush", "Ptr", b)
+        }
+        white := ARGB(255, 255, 255, 255)
+        if (code = "lv") {                        ; Latvia: carmine / white / carmine, 2 : 1 : 2
+            rect(ARGB(255, 158, 48, 57), x, y, d, d)
+            rect(white, x, y + d * 0.4, d, d * 0.2)
+        } else if (code = "ru") {                 ; Russia: white / blue / red
+            rect(white, x, y, d, d / 3 + 1)
+            rect(ARGB(255, 0, 57, 166), x, y + d / 3, d, d / 3 + 1)
+            rect(ARGB(255, 213, 43, 30), x, y + 2 * d / 3, d, d / 3 + 1)
+        } else {                                  ; United Kingdom (Union Jack, simplified for a small circle)
+            red := ARGB(255, 200, 16, 46)
+            rect(ARGB(255, 1, 33, 105), x, y, d, d)
+            pw := Gp.Pen(white, d * 0.2)
+            Gp.Line(g, pw, x, y, x + d, y + d), Gp.Line(g, pw, x + d, y, x, y + d)
+            DllCall("gdiplus\GdipDeletePen", "Ptr", pw)
+            pr := Gp.Pen(red, d * 0.07)
+            Gp.Line(g, pr, x, y, x + d, y + d), Gp.Line(g, pr, x + d, y, x, y + d)
+            DllCall("gdiplus\GdipDeletePen", "Ptr", pr)
+            rect(white, x + d * 0.4, y, d * 0.2, d), rect(white, x, y + d * 0.4, d, d * 0.2)
+            rect(red, x + d * 0.44, y, d * 0.12, d), rect(red, x, y + d * 0.44, d, d * 0.12)
+        }
+        DllCall("gdiplus\GdipResetClip", "Ptr", g)
+        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    }
+
+    ; White bold text with a dark outline: readable on any flag colour (white stripes included).
+    static OutlinedText(g, s, x, y, w, h, em) {
+        fam := 0, fmt := 0, path := 0
+        DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", "Segoe UI", "Ptr", 0, "Ptr*", &fam)
+        DllCall("gdiplus\GdipCreateStringFormat", "Int", 0x1000, "UShort", 0, "Ptr*", &fmt)
+        DllCall("gdiplus\GdipSetStringFormatAlign", "Ptr", fmt, "Int", 1)
+        DllCall("gdiplus\GdipSetStringFormatLineAlign", "Ptr", fmt, "Int", 1)
+        DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
+        rc := Buffer(16)
+        NumPut("Float", x, "Float", y + this.S(0.5), "Float", w, "Float", h, rc)
+        DllCall("gdiplus\GdipAddPathString", "Ptr", path, "WStr", s, "Int", -1, "Ptr", fam, "Int", 1, "Float", em, "Ptr", rc, "Ptr", fmt)
+        pn := Gp.Pen(ARGB(220, 0, 0, 0), this.S(2.6), true)
+        DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", pn, "Int", 2)
+        DllCall("gdiplus\GdipDrawPath", "Ptr", g, "Ptr", pn, "Ptr", path)
+        DllCall("gdiplus\GdipDeletePen", "Ptr", pn)
+        b := Gp.Brush(ARGB(255, 255, 255, 255))
+        DllCall("gdiplus\GdipFillPath", "Ptr", g, "Ptr", b, "Ptr", path)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", b)
+        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+        DllCall("gdiplus\GdipDeleteStringFormat", "Ptr", fmt)
+        DllCall("gdiplus\GdipDeleteFontFamily", "Ptr", fam)
     }
 
     ; One "label: value ▾" row (lid action / fast startup); the value is the real Windows state.
@@ -2029,6 +2308,7 @@ class Widget {
         la := Min(255, btnA * 55 // 100 + (this.hover = btn ? 40 : 0) - (this.pressed = btn ? 40 : 0))
         Gp.FillRounded(g, ARGBc(Max(la, 20), [70, 78, 92]), rl[1], rl[2], rl[3], rl[4], S(7))
         Gp.DrawRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), 1, rl[1], rl[2], rl[3], rl[4], S(7))
+        lw := Max(lw, this.TextWidth(g, label, this.fSub) + S(4))     ; the label is longer in some languages
         this.Txt(g, label, this.fSub, dim, rl[1] + S(8), rl[2], lw, rl[4], 0)
         this.Txt(g, value, this.fBtn, fg, rl[1] + S(6) + lw, rl[2], rl[3] - S(6) - lw - S(24), rl[4], 0)
         this.Txt(g, "▾", this.fBtn, fg, rl[1] + rl[3] - S(24), rl[2], S(18), rl[4], 1)
@@ -2046,9 +2326,12 @@ class Widget {
     ; free / total: "125,7 / 464 ГБ" (ГБ as in Windows: 1024³ bytes, total rounded down like Settings → Storage)
     static DiskText() {
         if (this.diskTotal <= 0)
-            return "нет данных"
+            return Tr("нет данных")
         gb := 1024 ** 3
-        return StrReplace(Format("{:.1f}", this.diskFree / gb), ".", ",") " / " Floor(this.diskTotal / gb) " ГБ"
+        free := Format("{:.1f}", this.diskFree / gb)
+        if (LANG != "en")
+            free := StrReplace(free, ".", ",")       ; decimal comma in Russian and Latvian
+        return Tr("{1} / {2} ГБ", free, Floor(this.diskTotal / gb))
     }
 
     ; row with the text and, along its bottom, a bar of the used part: blue, orange below 20 % free, red below 10 % free
@@ -2059,8 +2342,9 @@ class Widget {
         Gp.DrawRounded(g, ARGB(Min(255, btnA // 2), 255, 255, 255), 1, rl[1], rl[2], rl[3], rl[4], S(7))
         frac := this.diskTotal > 0 ? this.diskFree / this.diskTotal : 1
         c := frac < 0.10 ? [214, 64, 64] : frac < 0.20 ? [230, 160, 40] : [110, 168, 255]
-        lw := S(58)
-        this.Txt(g, "Диск C:", this.fSub, dim, rl[1] + S(8), rl[2] - S(3), lw, rl[4], 0)
+        label := Tr("Диск C:")
+        lw := Max(S(58), this.TextWidth(g, label, this.fSub) + S(4))
+        this.Txt(g, label, this.fSub, dim, rl[1] + S(8), rl[2] - S(3), lw, rl[4], 0)
         this.Txt(g, this.DiskText(), this.fBtn, frac < 0.10 ? ARGB(255, 255, 130, 130) : fg,
             rl[1] + S(6) + lw, rl[2] - S(3), rl[3] - S(14) - lw, rl[4], 0)
         bx0 := rl[1] + S(9), bx1 := rl[1] + rl[3] - S(9), by := rl[2] + rl[4] - S(5)
@@ -2105,12 +2389,12 @@ class Widget {
         pad := S(8)
         ; ---- lid / fast startup rows: laptops show "Крышка" and, below it, "Быстрый запуск"; PCs without a lid show only "Быстрый запуск" ----
         this.rLid := [pad, calH + pad, W - 2 * pad, S(26)]
-        this.DrawRow(g, this.rLid, BTN_LID, this.hasLid ? "Крышка:" : "Быстрый запуск:", this.hasLid ? this.LidText() : this.FastText(),
+        this.DrawRow(g, this.rLid, BTN_LID, this.hasLid ? Tr("Крышка:") : Tr("Быстрый запуск:"), this.hasLid ? this.LidText() : this.FastText(),
             this.hasLid ? S(58) : S(112), btnA, fg, dim)
         top := this.rLid[2] + this.rLid[4] + S(6)
         if this.hasLid {
             this.rFast := [pad, top, W - 2 * pad, S(26)]
-            this.DrawRow(g, this.rFast, BTN_FAST, "Быстрый запуск:", this.FastText(), S(112), btnA, fg, dim)
+            this.DrawRow(g, this.rFast, BTN_FAST, Tr("Быстрый запуск:"), this.FastText(), S(112), btnA, fg, dim)
             top += this.rFast[4] + S(6)
         } else
             this.rFast := [0, 0, 0, 0]
@@ -2127,18 +2411,22 @@ class Widget {
         this.DrawPadlock(g, r[1] + S(4), r[2], S(40), r[4], this.isOn, ARGB(255, 255, 255, 255))
 
         if this.isOn {
-            l1 := "Блокировка вкл."
+            l1 := Tr("Блокировка вкл.")
             mins := LockTimeoutMinutes()
-            l2 := mins > 0 ? "Пароль после " mins " мин простоя" : "Пароль после простоя"
+            l2 := mins > 0 ? Tr("Пароль после {1} мин простоя", mins) : Tr("Пароль после простоя")
         } else if (Cfg.OffUntilUtc > 0) {
             untilL := TicksToLocal(Cfg.OffUntilUtc)
-            l1 := "Выкл. ещё " Left2((Cfg.OffUntilUtc - UtcTicksNow()) / 10000000)
-            d := FormatTime(untilL, "yyyyMMdd")
-            day := d = FormatTime(A_Now, "yyyyMMdd") ? "" : d = FormatTime(DateAdd(A_Now, 1, "Days"), "yyyyMMdd") ? "завтра " : FormatTime(untilL, "dd.MM") " "
-            l2 := "Вернётся " day "в " FormatTime(untilL, "HH:mm")
+            l1 := Tr("Выкл. ещё {1}", Left2((Cfg.OffUntilUtc - UtcTicksNow()) / 10000000))
+            d := FormatTime(untilL, "yyyyMMdd"), hm := FormatTime(untilL, "HH:mm")
+            if (d = FormatTime(A_Now, "yyyyMMdd"))
+                l2 := Tr("Вернётся в {1}", hm)
+            else if (d = FormatTime(DateAdd(A_Now, 1, "Days"), "yyyyMMdd"))
+                l2 := Tr("Вернётся завтра в {1}", hm)
+            else
+                l2 := Tr("Вернётся {1} в {2}", FormatTime(untilL, "dd.MM"), hm)
         } else {
-            l1 := "Блокировка выкл."
-            l2 := "Без срока · нажмите, чтобы включить"
+            l1 := Tr("Блокировка выкл.")
+            l2 := Tr("Без срока · нажмите, чтобы включить")
         }
         tx := r[1] + S(46), right := r[1] + r[3]
         this.Txt(g, l1, this.fMain, fg, tx, r[2] + S(5), right - tx - S(6), S(24), 0)
@@ -2147,7 +2435,7 @@ class Widget {
         ; ---- timer buttons ----
         ry := r[2] + r[4] + S(6), rh := S(32)
         labelW := S(76)
-        this.Txt(g, "Снять на:", this.fSub, fg, pad + S(2), ry + S(1), labelW, S(17), 0)
+        this.Txt(g, Tr("Снять на:"), this.fSub, fg, pad + S(2), ry + S(1), labelW, S(17), 0)
         verTxt := "V" APP_VER                        ; updates itself with the widget
         this.Txt(g, verTxt, this.fVer, dim, pad + S(2), ry + S(17), labelW, S(14), 0)
         ; the update arrow right after the version text: check GitHub now
