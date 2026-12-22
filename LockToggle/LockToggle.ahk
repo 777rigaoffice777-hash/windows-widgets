@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.12"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.13"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -1629,6 +1629,7 @@ class Widget {
     ; folding block "Звук и Bluetooth" (3.12): always folded at start; EXT_HEAD = its header, EXT_ROWS = the three rows
     static EXT_HEAD := 26, EXT_ROWS := 96
     static extOpen := false, extShift := 0              ; extShift: how far the widget moved up to make room for the open block
+    static extUp := false, extRead := false, moveTo := 0    ; rows above the header; devices read at least once; place for the next Render
     static rExt := [0, 0, 0, 0], rSnd := [0, 0, 0, 0], rMic := [0, 0, 0, 0], rBt := [0, 0, 0, 0]
     static sndName := "", micName := "", btState := -1, btNames := "", btBusy := "", btBusyUntil := 0
     static today := "", shownY := 0, shownM := 0
@@ -2191,6 +2192,7 @@ class Widget {
                 if d.connected
                     names .= (names = "" ? "" : ", ") d.name
         this.btNames := names
+        this.extRead := true
         if (this.btBusy != "" && A_TickCount > this.btBusyUntil)
             this.btBusy := ""
     }
@@ -2198,6 +2200,8 @@ class Widget {
     static BtText() {
         if (this.btBusy != "")
             return this.btBusy
+        if !this.extRead
+            return "…"
         if (this.btState < 0)
             return Tr("нет адаптера")
         if (this.btState = 0)
@@ -2206,12 +2210,18 @@ class Widget {
     }
 
     ; Opens / folds the block. The widget grows downwards; when there is no room below, it moves up for that time.
+    ; The header (the row with the arrow) never moves on the screen, so the mouse stays on it and the next click
+    ; folds the block again (3.13; in 3.12 the whole widget slid up and the arrow ran away from under the mouse).
+    ; Room below: the rows open downwards. No room below: they open upwards, above the header, and the part of
+    ; the widget above them moves up (extUp). The window gets its new place and size in one step, in Render.
     static ToggleExt() {
-        this.extOpen := !this.extOpen
+        open := !this.extOpen
         WinGetPos(&x, &y, , , this.hwnd)
-        this.H := this.CalcH()
-        if this.extOpen {
-            this.ReadExt()
+        oldH := this.H
+        if open {
+            this.extOpen := true
+            newH := this.CalcH()
+            rowsPx := newH - oldH
             mon := MonitorGetPrimary()
             Loop MonitorGetCount() {
                 MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
@@ -2219,15 +2229,36 @@ class Widget {
                     mon := A_Index
             }
             MonitorGetWorkArea(mon, &l, &t, &r, &b)
-            this.extShift := Max(0, Min(y - t, y + this.H - b))
+            this.extUp := (y + newH > b) && (y - rowsPx >= t)
+            this.extShift := this.extUp ? rowsPx : Max(0, Min(y - t, y + newH - b))
             y -= this.extShift
         } else {
+            this.extOpen := false
             y += this.extShift
             this.extShift := 0
         }
-        Log("блок «Звук и Bluetooth»: " (this.extOpen ? "развёрнут" : "свёрнут"))
-        WinMove(x, y, this.W, this.H, this.hwnd)
+        this.H := this.CalcH()
+        this.moveTo := [x, y]
         this.Render()
+        if !open
+            this.extUp := false
+        Log("блок «Звук и Bluetooth»: " (open ? "развёрнут" (this.extUp ? " вверх" : " вниз") : "свёрнут"))
+        if open
+            this.ExtLater(10)       ; shown at once with the last known values; the devices are read right after
+    }
+
+    ; Folded: would the rows open upwards (no room below)? The arrow on the header shows the direction.
+    static ExtWouldOpenUp() {
+        if !this.hwnd
+            return false
+        WinGetPos(&x, &y, , , this.hwnd)
+        rowsPx := RoundEven(this.EXT_ROWS * this.sc)
+        Loop MonitorGetCount() {
+            MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
+            if (x + 20 >= l && x + 20 < r && y + 20 >= t && y + 20 < b)
+                return (y + this.H + rowsPx > b) && (y - rowsPx >= t)
+        }
+        return false
     }
 
     static extFn := 0
@@ -2666,9 +2697,10 @@ class Widget {
         DllCall("ReleaseCapture")
         DllCall("SendMessage", "Ptr", this.hwnd, "UInt", 0xA1, "Ptr", 2, "Ptr", 0)
         WinGetPos(&wx, &wy, , , this.hwnd)
-        Cfg.X := wx, Cfg.Y := wy
+        if !this.extUp
+            this.extShift := 0      ; moved by hand while the block is open downwards: it stays where it was put
+        Cfg.X := wx, Cfg.Y := wy + this.extShift    ; saved is the place of the folded widget (open upwards it stands higher)
         Cfg.Save()
-        this.extShift := 0          ; moved by hand while the block is open: it stays where it was put
         return 0
     }
 
@@ -3164,24 +3196,33 @@ class Widget {
         }
 
         ; ---- folding block "Звук и Bluetooth": a header (always) and three rows (when open) ----
+        ; Open downwards: header, then the rows. Open upwards (no room below): the rows, then the header -
+        ; so the header keeps its place on the screen in both cases.
         ey := ry + rh + S(6)
+        rowsY := ey + S(this.EXT_HEAD)                  ; rows below the header
+        if (this.extOpen && this.extUp) {
+            rowsY := ey                                 ; rows above the header
+            ey += S(this.EXT_ROWS)
+        }
         this.rExt := [pad, ey, W - 2 * pad, S(20)]
         re := this.rExt
         if (this.hover = BTN_EXT || this.pressed = BTN_EXT)
             Gp.FillRounded(g, ARGBc(Max(Min(255, btnA * 45 // 100 - (this.pressed = BTN_EXT ? 30 : 0)), 20), [70, 78, 92]), re[1], re[2], re[3], re[4], S(6))
         extC := (this.extOpen || this.hover = BTN_EXT) ? fg : dim
         this.Txt(g, Tr("Звук и Bluetooth"), this.fSub, extC, re[1] + S(8), re[2], re[3] - S(40), re[4], 0)
-        this.Txt(g, this.extOpen ? "▴" : "▾", this.fBtn, extC, re[1] + re[3] - S(24), re[2], S(18), re[4], 1)
+        this.Txt(g, (this.extOpen ? !this.extUp : this.ExtWouldOpenUp()) ? "▴" : "▾", this.fBtn, extC, re[1] + re[3] - S(24), re[2], S(18), re[4], 1)
         ey += S(this.EXT_HEAD)
         if this.extOpen {
             rowW := W - 2 * pad, lwE := S(72)
-            this.rSnd := [pad, ey, rowW, S(26)]
-            this.rMic := [pad, ey + S(32), rowW, S(26)]
-            this.rBt := [pad, ey + S(64), rowW, S(26)]
-            this.DrawRow(g, this.rSnd, BTN_SND, Tr("Звук:"), this.sndName != "" ? this.sndName : Tr("нет устройств"), lwE, btnA, fg, dim)
-            this.DrawRow(g, this.rMic, BTN_MIC, Tr("Микрофон:"), this.micName != "" ? this.micName : Tr("нет устройств"), lwE, btnA, fg, dim)
+            this.rSnd := [pad, rowsY, rowW, S(26)]
+            this.rMic := [pad, rowsY + S(32), rowW, S(26)]
+            this.rBt := [pad, rowsY + S(64), rowW, S(26)]
+            noDev := this.extRead ? Tr("нет устройств") : "…"
+            this.DrawRow(g, this.rSnd, BTN_SND, Tr("Звук:"), this.sndName != "" ? this.sndName : noDev, lwE, btnA, fg, dim)
+            this.DrawRow(g, this.rMic, BTN_MIC, Tr("Микрофон:"), this.micName != "" ? this.micName : noDev, lwE, btnA, fg, dim)
             this.DrawRow(g, this.rBt, BTN_BT, "Bluetooth:", this.BtText(), lwE, btnA, fg, dim)
-            ey += S(this.EXT_ROWS)
+            if !this.extUp
+                ey += S(this.EXT_ROWS)
         } else
             this.rSnd := [0, 0, 0, 0], this.rMic := [0, 0, 0, 0], this.rBt := [0, 0, 0, 0]
 
@@ -3222,6 +3263,10 @@ class Widget {
         mem := DllCall("CreateCompatibleDC", "Ptr", screen, "Ptr")
         old := DllCall("SelectObject", "Ptr", mem, "Ptr", hbm, "Ptr")
         WinGetPos(&wx, &wy, , , this.hwnd)
+        if IsObject(this.moveTo) {          ; the folding block was opened / folded: new place and new size in the same step
+            wx := this.moveTo[1], wy := this.moveTo[2]
+            this.moveTo := 0
+        }
         pt := Buffer(8), sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
         NumPut("Int", wx, "Int", wy, pt), NumPut("Int", W, "Int", H, sz)
         NumPut("UChar", 0, "UChar", 0, "UChar", 255, "UChar", 1, bl)   ; AC_SRC_OVER, alpha 255, AC_SRC_ALPHA
