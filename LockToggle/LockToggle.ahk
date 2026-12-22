@@ -9,7 +9,7 @@ Persistent
 DetectHiddenWindows true
 CoordMode "Mouse", "Screen"
 
-global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.11"
+global APP_NAME := "LockToggle", APP_TITLE := "Блокировка экрана", APP_VER := "3.12"
 global RUN_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 global UNINST_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LockToggle"
 global DESKTOP_KEY := "HKCU\Control Panel\Desktop"
@@ -24,7 +24,8 @@ global BTN_NONE := -1, BTN_MAIN := 0, BTN_SLIDER := 4, BTN_LID := 5, BTN_FAST :=
 global BTN_UPD := 7, BTN_PREV := 8, BTN_NEXT := 9, BTN_TITLE := 10   ; update arrow; calendar: previous / next month, month title (= today)
 global BTN_DISK := 11                                                 ; drive C row (click: Settings → Storage)
 global BTN_LANG_LV := 12                                              ; language buttons LV / RU / ENG = 12 / 13 / 14
-global LANG := "ru"                                                   ; interface language: ru / lv / en (Cfg.Lang; see Tr)
+global BTN_EXT := 15, BTN_SND := 16, BTN_MIC := 17, BTN_BT := 18         ; folding block "Звук и Bluetooth": its header and three rows
+global LANG := "ru"                                                 ; interface language: ru / lv / en (Cfg.Lang; see Tr)
 ; ---- week calendar (built in since 3.0; the separate WeekCalendar widget is removed on start) ----
 global MONTHS := ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
 global MONTHS_GEN := ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
@@ -487,6 +488,21 @@ I18nTables() {
     t["{1} / {2} ГБ"] := ["{1} / {2} GB", "{1} / {2} GB"]
     t["Неделя {1}"] := ["{1}. nedēļa", "Week {1}"]
     t["Нед"] := ["Ned.", "Wk"]
+    t["Звук и Bluetooth"] := ["Skaņa un Bluetooth", "Sound and Bluetooth"]
+    t["Звук:"] := ["Skaņa:", "Sound:"]
+    t["Микрофон:"] := ["Mikrofons:", "Microphone:"]
+    t["нет устройств"] := ["nav ierīču", "no devices"]
+    t["нет адаптера"] := ["nav adaptera", "no adapter"]
+    t["Куда выводить звук:"] := ["Kur atskaņot skaņu:", "Play sound through:"]
+    t["Какой микрофон использовать:"] := ["Kuru mikrofonu izmantot:", "Which microphone to use:"]
+    t["Параметры звука…"] := ["Skaņas iestatījumi…", "Sound settings…"]
+    t["Параметры Bluetooth…"] := ["Bluetooth iestatījumi…", "Bluetooth settings…"]
+    t["Устройства:"] := ["Ierīces:", "Devices:"]
+    t["{1} — подключено"] := ["{1} — savienots", "{1} — connected"]
+    t["(нет сопряжённых устройств)"] := ["(nav pārī savienotu ierīču)", "(no paired devices)"]
+    t["(в этом компьютере нет Bluetooth)"] := ["(šajā datorā nav Bluetooth)", "(this PC has no Bluetooth)"]
+    t["подключаю…"] := ["savienoju…", "connecting…"]
+    t["отключаю…"] := ["atvienoju…", "disconnecting…"]
     ; ---- long messages: id → [Russian, Latvian, English] ----
     t["@install_ask"] := ["Установить кнопку «Блокировка экрана» на этот компьютер?`n`nОна скопируется в вашу папку программ и будет сама запускаться при входе в Windows.`n`n«Нет» — просто открыть без установки."
         , "Instalēt “Ekrāna bloķēšanu” šajā datorā?`n`nTā tiks nokopēta jūsu programmu mapē un pati palaidīsies, piesakoties Windows.`n`n“Nē” — vienkārši atvērt bez instalēšanas."
@@ -536,6 +552,14 @@ I18nTables() {
     t["@fs_off_ask"] := ["Отключить «Быстрый запуск» Windows?`n`nТогда «Выключить» (и закрытие крышки с действием «Выключить») выключает ноутбук полностью."
         , "Izslēgt Windows “Ātro startēšanu”?`n`nTad “Izslēgt” (un vāka aizvēršana ar darbību “Izslēgt”) izslēgs klēpjdatoru pilnībā."
         , "Turn off Windows “Fast startup”?`n`nThen “Shut down” (and closing the lid with the action “Shut down”) shuts the laptop down fully."]
+    t["@bt_on"] := ["включён", "ieslēgts", "on"]
+    t["@bt_off"] := ["выключен", "izslēgts", "off"]
+    t["@bt_menu_on"] := ["Включён", "Ieslēgts", "On"]
+    t["@bt_menu_off"] := ["Выключен", "Izslēgts", "Off"]
+    t["@bt_fail"] := ["Bluetooth не переключился: Windows не выполнила команду.", "Bluetooth netika pārslēgts: Windows neizpildīja komandu.", "Bluetooth did not switch: Windows did not carry out the command."]
+    t["@bt_dev_fail"] := ["«{1}»: драйвер звука не принял команду. Открываю параметры Bluetooth.", "“{1}”: skaņas draiveris nepieņēma komandu. Atveru Bluetooth iestatījumus.", "“{1}”: the sound driver did not take the command. Opening Bluetooth settings."]
+    t["@bt_dev_noconn"] := ["«{1}» не подключается. Проверьте, что устройство включено и находится рядом.", "“{1}” nesavienojas. Pārbaudiet, vai ierīce ir ieslēgta un atrodas tuvumā.", "“{1}” does not connect. Check that the device is switched on and nearby."]
+    t["@snd_fail"] := ["Windows не переключила звук на «{1}».", "Windows nepārslēdza skaņu uz “{1}”.", "Windows did not switch the sound to “{1}”."]
     t["@uac_note"] := ["`n`nWindows спросит разрешение администратора.", "`n`nWindows prasīs administratora atļauju.", "`n`nWindows will ask for administrator permission."]
     t["@fs_on_done"] := ["«Быстрый запуск» включён.", "“Ātrā startēšana” ieslēgta.", "“Fast startup” is on."]
     t["@fs_off_done"] := ["«Быстрый запуск» отключён: выключение теперь полное.", "“Ātrā startēšana” izslēgta: tagad izslēgšana ir pilnīga.", "“Fast startup” is off: shutting down is now full."]
@@ -1233,6 +1257,275 @@ LidTaskInstaller() {
     }
     )"
 }
+; ======================= sound devices and Bluetooth (3.12, Jan 22.12.2026) =======================
+; The folding block "Звук и Bluetooth": default playback device, default microphone, Bluetooth radio and paired devices.
+; Everything is read from Windows itself (Core Audio, Windows.Devices.Radios, Bluetooth API); no admin rights needed.
+SndPKey(fmtid, pid) {
+    k := Buffer(20, 0)
+    DllCall("ole32\CLSIDFromString", "Str", fmtid, "Ptr", k)
+    NumPut("UInt", pid, k, 16)
+    return k
+}
+
+SndEnum() => ComObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}", "{A95664D2-9614-4F35-A746-DE8DB63617E6}")   ; IMMDeviceEnumerator
+
+SndDevId(dev) {
+    ComCall(5, dev, "Ptr*", &p := 0)                    ; IMMDevice::GetId
+    id := StrGet(p, "UTF-16")
+    DllCall("ole32\CoTaskMemFree", "Ptr", p)
+    return id
+}
+
+; A property of an audio endpoint: text, or a GUID as text.
+SndDevProp(dev, key) {
+    v := ""
+    try {
+        ComCall(4, dev, "UInt", 0, "Ptr*", &ps := 0)    ; OpenPropertyStore(STGM_READ)
+        pv := Buffer(24, 0)
+        try {
+            ComCall(5, ps, "Ptr", key, "Ptr", pv)       ; IPropertyStore::GetValue
+            vt := NumGet(pv, 0, "UShort")
+            if (vt = 31)                                ; VT_LPWSTR
+                v := StrGet(NumGet(pv, 8, "Ptr"), "UTF-16")
+            else if (vt = 72) {                         ; VT_CLSID
+                gs := Buffer(80, 0)
+                DllCall("ole32\StringFromGUID2", "Ptr", NumGet(pv, 8, "Ptr"), "Ptr", gs, "Int", 40)
+                v := StrGet(gs)
+            }
+            DllCall("ole32\PropVariantClear", "Ptr", pv)
+        }
+        ObjRelease(ps)
+    }
+    return v
+}
+
+; The driver part (KS filter) the endpoint hangs on. For Bluetooth sound it is "…bthenum#…<address>…" or "…bthhfenum#…".
+SndFilterId(dev) {
+    f := ""
+    try {
+        ComCall(3, dev, "Ptr", LidGuid("{2A07407E-6497-4A18-9787-32F79BD0D98F}"), "UInt", 23, "Ptr", 0, "Ptr*", &topo := 0)   ; Activate(IDeviceTopology)
+        try {
+            ComCall(4, topo, "UInt", 0, "Ptr*", &conn := 0)         ; GetConnector(0)
+            try {
+                ComCall(10, conn, "Ptr*", &ps := 0)                 ; GetDeviceIdConnectedTo
+                f := StrGet(ps, "UTF-16")
+                DllCall("ole32\CoTaskMemFree", "Ptr", ps)
+            }
+            ObjRelease(conn)
+        }
+        ObjRelease(topo)
+    }
+    return f
+}
+
+SndDefaultId(flow, role := 0) {
+    id := ""
+    try {
+        en := SndEnum()
+        ComCall(4, en, "Int", flow, "Int", role, "Ptr*", &d := 0)   ; GetDefaultAudioEndpoint
+        id := SndDevId(d)
+        ObjRelease(d)
+    }
+    return id
+}
+
+; flow: 0 = playback, 1 = recording. mask: 1 = working devices, 9 = also the disconnected ones.
+; deep: also the driver part and the container (what physical device the endpoint belongs to).
+SndList(flow, mask := 1, deep := false) {
+    static kName := SndPKey("{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 14)     ; PKEY_Device_FriendlyName
+    static kCont := SndPKey("{8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C}", 2)      ; PKEY_Device_ContainerId
+    list := []
+    try {
+        en := SndEnum()
+        defId := SndDefaultId(flow)
+        ComCall(3, en, "Int", flow, "UInt", mask, "Ptr*", &col := 0)          ; EnumAudioEndpoints
+        ComCall(3, col, "UInt*", &n := 0)                                     ; GetCount
+        Loop n {
+            ComCall(4, col, "UInt", A_Index - 1, "Ptr*", &d := 0)             ; Item
+            try {
+                id := SndDevId(d)
+                list.Push({id: id, name: SndDevProp(d, kName), def: id = defId
+                    , filt: deep ? SndFilterId(d) : "", cont: deep ? SndDevProp(d, kCont) : ""})
+            }
+            ObjRelease(d)
+        }
+        ObjRelease(col)
+    }
+    return list
+}
+
+; Name of the default device ("" = there is none).
+SndDefaultName(flow) {
+    for d in SndList(flow)
+        if d.def
+            return d.name
+    return ""
+}
+
+; Makes the device the default one for everything (sound, media, calls). True when Windows really has it now.
+SndSetDefault(id) {
+    try {
+        pc := ComObject("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}", "{F8679F50-850A-41CF-9C72-430F290290C8}")   ; IPolicyConfig
+        Loop 3
+            ComCall(13, pc, "WStr", id, "Int", A_Index - 1)       ; SetDefaultEndpoint(id, role)
+    }
+    return SndDefaultId(0) = id || SndDefaultId(1) = id
+}
+
+class Bt {
+    static rad := 0      ; cached IRadio pointer (not "radio": that would clash with the method Radio)
+
+    ; Waits (5 s at most) for a WinRT operation and returns its result (0 = not completed). Releases the operation.
+    static Await(op) {
+        res := 0
+        try {
+            info := ComObjQuery(op, "{00000036-0000-0000-C000-000000000046}")   ; IAsyncInfo
+            t0 := A_TickCount
+            Loop {
+                ComCall(7, info, "Int*", &st := 0)      ; get_Status: 0 started, 1 completed
+                if (st != 0 || A_TickCount - t0 > 5000)
+                    break
+                Sleep 10
+            }
+            if (st = 1)
+                ComCall(8, op, "Ptr*", &res)            ; IAsyncOperation::GetResults
+            info := ""
+        }
+        ObjRelease(op)
+        return res
+    }
+
+    ; The Bluetooth radio of this PC (Windows.Devices.Radios.Radio), 0 = there is none.
+    static Radio() {
+        if this.rad
+            return this.rad
+        try {
+            DllCall("combase\RoInitialize", "UInt", 0)
+            cls := "Windows.Devices.Radios.Radio"
+            DllCall("combase\WindowsCreateString", "WStr", cls, "UInt", StrLen(cls), "Ptr*", &hs := 0)
+            hr := DllCall("combase\RoGetActivationFactory", "Ptr", hs, "Ptr", LidGuid("{5FB6A12E-67CB-46AE-AAE9-65919F86EFF4}"), "Ptr*", &fac := 0, "UInt")
+            DllCall("combase\WindowsDeleteString", "Ptr", hs)
+            if hr
+                return 0
+            ComCall(6, fac, "Ptr*", &op := 0)           ; IRadioStatics::GetRadiosAsync
+            ObjRelease(fac)
+            vec := this.Await(op)
+            if !vec
+                return 0
+            ComCall(7, vec, "UInt*", &n := 0)           ; IVectorView::get_Size
+            Loop n {
+                ComCall(6, vec, "UInt", A_Index - 1, "Ptr*", &r := 0)   ; GetAt
+                kind := 0
+                try ComCall(11, r, "Int*", &kind)       ; IRadio::get_Kind: 3 = Bluetooth
+                if (kind = 3 && !this.rad)
+                    this.rad := r
+                else
+                    ObjRelease(r)
+            }
+            ObjRelease(vec)
+        }
+        return this.rad
+    }
+
+    ; -1 = no Bluetooth in this PC, 1 = on, 0 = off
+    static State() {
+        r := this.Radio()
+        if !r
+            return -1
+        try {
+            ComCall(9, r, "Int*", &st := 0)             ; get_State: 1 on, 2 off, 3 disabled
+            return st = 1 ? 1 : 0
+        } catch {
+            ObjRelease(r)                               ; the adapter is gone (USB dongle pulled out): look again next time
+            this.rad := 0
+            return -1
+        }
+    }
+
+    ; Switches Bluetooth on / off. True when Windows really has it now.
+    static SetState(on) {
+        r := this.Radio()
+        if !r
+            return false
+        try {
+            ComCall(6, r, "Int", on ? 1 : 2, "Ptr*", &op := 0)      ; SetStateAsync
+            this.Await(op)
+        }
+        Loop 20 {                                       ; the radio needs a moment
+            if (this.State() = (on ? 1 : 0))
+                return true
+            Sleep 100
+        }
+        return false
+    }
+
+    ; Paired devices: [{addr, name, connected, filts}]. filts = sound driver parts of the device (empty = not a sound device).
+    static Devices() {
+        list := [], eps := []
+        for flow in [0, 1]
+            for e in SndList(flow, 9, true)
+                eps.Push(e)
+        try {
+            sp := Buffer(40, 0)             ; BLUETOOTH_DEVICE_SEARCH_PARAMS: paired + remembered + connected, no search in the air
+            NumPut("UInt", 40, "Int", 1, "Int", 1, "Int", 0, "Int", 1, "Int", 0, sp)
+            di := Buffer(560, 0)            ; BLUETOOTH_DEVICE_INFO
+            NumPut("UInt", 560, di)
+            h := DllCall("bthprops.cpl\BluetoothFindFirstDevice", "Ptr", sp, "Ptr", di, "Ptr")
+            while h {
+                addr := Format("{:012X}", NumGet(di, 8, "Int64"))
+                name := StrGet(di.Ptr + 64, 248, "UTF-16")
+                filts := Map(), conts := Map()
+                for e in eps
+                    if InStr(e.filt, addr) {            ; the driver part carries the address of the device
+                        filts[e.filt] := 1
+                        if (e.cont != "")
+                            conts[e.cont] := 1
+                    }
+                for e in eps                            ; the hands-free part of the same device has no address in its name
+                    if (e.cont != "" && conts.Has(e.cont) && InStr(e.filt, "bth"))
+                        filts[e.filt] := 1
+                fl := []
+                for f in filts
+                    fl.Push(f)
+                list.Push({addr: addr, name: name != "" ? name : addr, connected: NumGet(di, 20, "Int") != 0, filts: fl})
+                NumPut("UInt", 560, di)
+                if !DllCall("bthprops.cpl\BluetoothFindNextDevice", "Ptr", h, "Ptr", di) {
+                    DllCall("bthprops.cpl\BluetoothFindDeviceClose", "Ptr", h)
+                    break
+                }
+            }
+        }
+        return list
+    }
+
+    ; Connects / disconnects the sound of a paired Bluetooth device (speaker, headphones): asks its audio driver,
+    ; the same way the "Connect" button in Windows does. Returns how many driver parts took the request.
+    static Connect(dev, on) {
+        ok := 0
+        try {
+            en := SndEnum()
+            prop := Buffer(24, 0)                       ; KSPROPERTY: KSPROPSETID_BtAudio, ONESHOT_RECONNECT (0) / ONESHOT_DISCONNECT (1), TYPE_GET
+            DllCall("ole32\CLSIDFromString", "Str", "{7FA06C40-B8F6-4C7E-8556-E8C33A12E54D}", "Ptr", prop)
+            NumPut("UInt", on ? 0 : 1, "UInt", 1, prop, 16)
+            for f in dev.filts {
+                try {
+                    ComCall(5, en, "WStr", f, "Ptr*", &kd := 0)     ; IMMDeviceEnumerator::GetDevice
+                    try {
+                        ComCall(3, kd, "Ptr", LidGuid("{28F54685-06FD-11D2-B27A-00A0C9223196}"), "UInt", 23, "Ptr", 0, "Ptr*", &ks := 0)   ; Activate(IKsControl)
+                        try {
+                            ComCall(3, ks, "Ptr", prop, "UInt", 24, "Ptr", 0, "UInt", 0, "UInt*", &ret := 0)    ; KsProperty
+                            ok++
+                        } catch as e
+                            Log("Bluetooth: драйвер отказал (" e.Message ") — " f)
+                        ObjRelease(ks)
+                    }
+                    ObjRelease(kd)
+                }
+            }
+        }
+        return ok
+    }
+}
 ; ======================= log, safe start, watchdog (same block in every widget) =======================
 ; The log (%APPDATA%\<Name>\log.txt) shows what happened at startup on a computer we cannot look at.
 Log(msg) {
@@ -1333,6 +1626,11 @@ class Widget {
     static CAL_H := 294                                ; height of the calendar part, 96-DPI pixels
     static diskFree := -1, diskTotal := 0, rDisk := [0, 0, 0, 0]   ; drive C, bytes (read every 5 s)
     static rLang := [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]     ; language buttons LV / RU / ENG (top right)
+    ; folding block "Звук и Bluetooth" (3.12): always folded at start; EXT_HEAD = its header, EXT_ROWS = the three rows
+    static EXT_HEAD := 26, EXT_ROWS := 96
+    static extOpen := false, extShift := 0              ; extShift: how far the widget moved up to make room for the open block
+    static rExt := [0, 0, 0, 0], rSnd := [0, 0, 0, 0], rMic := [0, 0, 0, 0], rBt := [0, 0, 0, 0]
+    static sndName := "", micName := "", btState := -1, btNames := "", btBusy := "", btBusyUntil := 0
     static today := "", shownY := 0, shownM := 0
     static rPrev := [0, 0, 0, 0], rNext := [0, 0, 0, 0], rTitle := [0, 0, 0, 0]
     static fBig := 0, fMonth := 0, fDay := 0, fDayB := 0, fWeek := 0
@@ -1354,7 +1652,7 @@ class Widget {
         this.shownY := Integer(SubStr(this.today, 1, 4)), this.shownM := Integer(SubStr(this.today, 5, 2))
         this.ReadDisk()
         ; calendar on top, then the lock part (laptops get a second row: fast startup; every PC: the drive C row)
-        this.W := RoundEven(272 * this.sc), this.H := RoundEven((this.CAL_H + 134 + 32 + (this.hasLid ? 32 : 0) + 32) * this.sc)
+        this.W := RoundEven(272 * this.sc), this.H := this.CalcH()
         this.fMain := Gp.Font("Segoe UI Semibold", 15 * this.sc)
         this.fSub := Gp.Font("Segoe UI", 12 * this.sc)
         this.fBtn := Gp.Font("Segoe UI Semibold", 13 * this.sc)
@@ -1385,13 +1683,13 @@ class Widget {
         }
         ; rows added later (lid / fast startup row, drive C row) make the widget 32 px taller each: the first time,
         ; grow upwards so it does not cover what is below. A fresh install (no saved place) only writes the mark.
-        for mk in ["lid-row.txt", "disk-row.txt"] {
-            if !FileExist(SETTINGS_DIR "\" mk) {
+        for mk in [["lid-row.txt", 32], ["disk-row.txt", 32], ["ext-row.txt", this.EXT_HEAD]] {
+            if !FileExist(SETTINGS_DIR "\" mk[1]) {
                 if (Cfg.X != -2147483648)
-                    y -= RoundEven(32 * this.sc)
+                    y -= RoundEven(mk[2] * this.sc)
                 try {
                     DirCreate(SETTINGS_DIR)
-                    FileAppend("1", SETTINGS_DIR "\" mk)
+                    FileAppend("1", SETTINGS_DIR "\" mk[1])
                 }
             }
         }
@@ -1451,13 +1749,20 @@ class Widget {
             DllCall("RegisterPowerSettingNotification", "Ptr", this.hwnd, "Ptr", LidGuid("{BA3E0F4D-B817-4094-A2D1-D56379E6A0F3}"), "UInt", 0, "Ptr")
         OnMessage(0x1E, ObjBindMethod(this, "OnSystemChange"))    ; WM_TIMECHANGE
         OnMessage(0x7E, ObjBindMethod(this, "OnSystemChange"))    ; WM_DISPLAYCHANGE
+        OnMessage(0x219, ObjBindMethod(this, "OnDeviceChange"))   ; WM_DEVICECHANGE: a sound or Bluetooth device came or went
         SetTimer(ObjBindMethod(this, "Tick"), 5000)
     }
+
+    ; calendar on top, then the lock part (laptops get a second row: fast startup; every PC: the drive C row),
+    ; then the header of the folding block "Звук и Bluetooth" and, when it is open, its three rows
+    static CalcH() => RoundEven((this.CAL_H + 134 + 32 + (this.hasLid ? 32 : 0) + 32 + this.EXT_HEAD + (this.extOpen ? this.EXT_ROWS : 0)) * this.sc)
 
     static Tick() {
         this.Check()
         this.ReadLid()
         this.ReadDisk()
+        if this.extOpen
+            this.ReadExt()
         t := CalToday()                     ; new day: the calendar follows it when it showed the current month
         if (t != this.today) {
             if (this.shownY = Integer(SubStr(this.today, 1, 4)) && this.shownM = Integer(SubStr(this.today, 5, 2)))
@@ -1795,6 +2100,10 @@ class Widget {
             SetTimer(ObjBindMethod(this, "ShowLidMenu"), -1)
         else if (hit = BTN_FAST)
             SetTimer(ObjBindMethod(this, "ShowFastMenu"), -1)
+        else if (hit = BTN_SND || hit = BTN_MIC)
+            SetTimer(this.ShowSndMenu.Bind(this, hit = BTN_SND ? 0 : 1), -1)
+        else if (hit = BTN_BT)
+            SetTimer(ObjBindMethod(this, "ShowBtMenu"), -1)
         else if (hit >= 1 && hit <= 3)
             SetTimer(this.EditSlot.Bind(this, hit), -1)
         else
@@ -1868,6 +2177,222 @@ class Widget {
         Log("язык интерфейса: " code)
         this.UpdateTray(true)
         this.Render()
+    }
+
+    ; ---------- folding block "Звук и Bluetooth" (3.12) ----------
+    ; Always folded at start. Open: three rows with the real Windows state - where the sound plays, which microphone
+    ; is used, Bluetooth (on / off, connected devices). A click on a row opens its list.
+    static ReadExt() {
+        this.sndName := SndDefaultName(0), this.micName := SndDefaultName(1)
+        this.btState := Bt.State()
+        names := ""
+        if (this.btState = 1)
+            for d in Bt.Devices()
+                if d.connected
+                    names .= (names = "" ? "" : ", ") d.name
+        this.btNames := names
+        if (this.btBusy != "" && A_TickCount > this.btBusyUntil)
+            this.btBusy := ""
+    }
+
+    static BtText() {
+        if (this.btBusy != "")
+            return this.btBusy
+        if (this.btState < 0)
+            return Tr("нет адаптера")
+        if (this.btState = 0)
+            return Tr("@bt_off")
+        return this.btNames != "" ? this.btNames : Tr("@bt_on")
+    }
+
+    ; Opens / folds the block. The widget grows downwards; when there is no room below, it moves up for that time.
+    static ToggleExt() {
+        this.extOpen := !this.extOpen
+        WinGetPos(&x, &y, , , this.hwnd)
+        this.H := this.CalcH()
+        if this.extOpen {
+            this.ReadExt()
+            mon := MonitorGetPrimary()
+            Loop MonitorGetCount() {
+                MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
+                if (x + 20 >= l && x + 20 < r && y + 20 >= t && y + 20 < b)
+                    mon := A_Index
+            }
+            MonitorGetWorkArea(mon, &l, &t, &r, &b)
+            this.extShift := Max(0, Min(y - t, y + this.H - b))
+            y -= this.extShift
+        } else {
+            y += this.extShift
+            this.extShift := 0
+        }
+        Log("блок «Звук и Bluetooth»: " (this.extOpen ? "развёрнут" : "свёрнут"))
+        WinMove(x, y, this.W, this.H, this.hwnd)
+        this.Render()
+    }
+
+    static extFn := 0
+    static ExtLater(ms) {                   ; read the block again a bit later (devices need a moment to settle)
+        if !this.extFn
+            this.extFn := ObjBindMethod(this, "RefreshExt")
+        SetTimer(this.extFn, -ms)
+    }
+    static RefreshExt() {
+        if !this.extOpen
+            return
+        this.ReadExt()
+        this.Render()
+    }
+    static OnDeviceChange(wParam, lParam, msg, hwnd) {
+        if this.extOpen
+            this.ExtLater(1500)
+    }
+
+    static OpenSettings(uri, *) {
+        try Run(uri)
+    }
+
+    ; A menu cannot hold two items with one name, and "&" would become an underline.
+    static MenuName(used, name) {
+        name := StrReplace(name, "&", "&&")
+        first := name, n := 1
+        while used.Has(name)
+            name := first " (" (++n) ")"
+        used[name] := 1
+        return name
+    }
+
+    ; flow: 0 = where the sound plays, 1 = microphone. The check mark is the device Windows uses right now.
+    static ShowSndMenu(flow, *) {
+        m := Menu(), used := Map()
+        h := this.MenuName(used, flow = 0 ? Tr("Куда выводить звук:") : Tr("Какой микрофон использовать:"))
+        m.Add(h, (*) => 0)
+        m.Disable(h)
+        list := SndList(flow)
+        for d in list {
+            nm := this.MenuName(used, d.name)
+            m.Add(nm, this.SetSnd.Bind(this, flow, d.id, d.name))
+            if d.def
+                m.Check(nm)
+        }
+        if !list.Length {
+            none := "(" Tr("нет устройств") ")"
+            m.Add(none, (*) => 0)
+            m.Disable(none)
+        }
+        m.Add()
+        m.Add(Tr("Параметры звука…"), this.OpenSettings.Bind(this, "ms-settings:sound"))
+        rr := flow = 0 ? this.rSnd : this.rMic
+        CoordMode("Menu", "Screen")
+        WinGetPos(&wx, &wy, , , this.hwnd)
+        m.Show(wx + rr[1], wy + rr[2] + rr[4] + 2)
+    }
+
+    static SetSnd(flow, id, name, *) {
+        ok := SndSetDefault(id)
+        Log((flow = 0 ? "звук: вывод → " : "звук: микрофон → ") name (ok ? "" : " — Windows не переключила"))
+        this.ReadExt()
+        this.Render()
+        if !ok
+            TrayTip(Tr("@snd_fail", name), Tr(APP_TITLE), "Icon!")
+    }
+
+    static ShowBtMenu(*) {
+        m := Menu(), used := Map()
+        st := Bt.State()
+        if (st < 0) {
+            none := Tr("(в этом компьютере нет Bluetooth)")
+            m.Add(none, (*) => 0)
+            m.Disable(none)
+        } else {
+            nOn := this.MenuName(used, Tr("@bt_menu_on")), nOff := this.MenuName(used, Tr("@bt_menu_off"))
+            m.Add(nOn, (*) => this.SetBt(true))
+            m.Add(nOff, (*) => this.SetBt(false))
+            m.Check(st = 1 ? nOn : nOff)
+            if (st = 1) {
+                m.Add()
+                h := this.MenuName(used, Tr("Устройства:"))
+                m.Add(h, (*) => 0)
+                m.Disable(h)
+                devs := Bt.Devices()
+                for d in devs {
+                    nm := this.MenuName(used, d.connected ? Tr("{1} — подключено", d.name) : d.name)
+                    m.Add(nm, this.BtDevClick.Bind(this, d))
+                    if d.connected
+                        m.Check(nm)
+                }
+                if !devs.Length {
+                    none := Tr("(нет сопряжённых устройств)")
+                    m.Add(none, (*) => 0)
+                    m.Disable(none)
+                }
+            }
+        }
+        m.Add()
+        m.Add(Tr("Параметры Bluetooth…"), this.OpenSettings.Bind(this, "ms-settings:bluetooth"))
+        CoordMode("Menu", "Screen")
+        WinGetPos(&wx, &wy, , , this.hwnd)
+        m.Show(wx + this.rBt[1], wy + this.rBt[2] + this.rBt[4] + 2)
+    }
+
+    static SetBt(on) {
+        if (Bt.State() = (on ? 1 : 0))
+            return
+        this.btBusy := "…", this.btBusyUntil := A_TickCount + 4000
+        this.Render()
+        ok := Bt.SetState(on)
+        Log("Bluetooth: " (on ? "включить" : "выключить") (ok ? "" : " — Windows не выполнила"))
+        this.btBusy := ""
+        this.ReadExt()
+        this.Render()
+        if !ok
+            TrayTip(Tr("@bt_fail"), Tr(APP_TITLE), "Icon!")
+        this.ExtLater(3000)
+    }
+
+    ; A click on a paired device: a sound device (speaker, headphones) is connected / disconnected through its
+    ; sound driver. Other devices (mouse, keyboard) Windows connects by itself: the settings page is opened.
+    static BtDevClick(d, *) {
+        if !d.filts.Length {
+            this.OpenSettings("ms-settings:bluetooth")
+            return
+        }
+        want := !d.connected
+        n := Bt.Connect(d, want)
+        Log("Bluetooth: " (want ? "подключить " : "отключить ") d.name ", драйвер принял " n " из " d.filts.Length)
+        if !n {
+            TrayTip(Tr("@bt_dev_fail", d.name), Tr(APP_TITLE), "Icon!")
+            this.OpenSettings("ms-settings:bluetooth")
+            return
+        }
+        this.btBusy := want ? Tr("подключаю…") : Tr("отключаю…"), this.btBusyUntil := A_TickCount + 13000
+        this.Render()
+        for ms in [2500, 6000, 11000]
+            SetTimer(this.BtSettle.Bind(this, d.addr, want, d.name, ms), -ms)
+    }
+
+    ; Looks whether the device really got connected / disconnected. While Windows is only trying to connect, it shows
+    ; the device as connected for a moment (seen 22.12.2026 with a switched-off speaker): a connection counts
+    ; only when it still holds after 6 s; the last look (11 s) says that the device does not answer.
+    static BtSettle(addr, want, name, ms, *) {
+        if (this.btBusy != "") {
+            now := false
+            for d in Bt.Devices()
+                if (d.addr = addr)
+                    now := d.connected
+            if (now = want && (!want || ms > 5000)) {
+                this.btBusy := ""
+                Log("Bluetooth: " name (want ? " подключено" : " отключено"))
+            } else if (ms > 10000) {
+                this.btBusy := ""
+                Log("Bluetooth: " name (want ? " не подключилось (устройство не отвечает)" : " не отключилось"))
+                if want
+                    TrayTip(Tr("@bt_dev_noconn", name), Tr(APP_TITLE), "Icon!")
+            }
+        }
+        if this.extOpen {
+            this.ReadExt()
+            this.Render()
+        }
     }
 
     ; ---------- laptop lid ----------
@@ -2083,6 +2608,14 @@ class Widget {
             return BTN_FAST
         if this.In(this.rDisk, x, y)
             return BTN_DISK
+        if this.In(this.rExt, x, y)
+            return BTN_EXT
+        if this.In(this.rSnd, x, y)
+            return BTN_SND
+        if this.In(this.rMic, x, y)
+            return BTN_MIC
+        if this.In(this.rBt, x, y)
+            return BTN_BT
         if this.In(this.rMain, x, y)
             return BTN_MAIN
         Loop 3
@@ -2135,6 +2668,7 @@ class Widget {
         WinGetPos(&wx, &wy, , , this.hwnd)
         Cfg.X := wx, Cfg.Y := wy
         Cfg.Save()
+        this.extShift := 0          ; moved by hand while the block is open: it stays where it was put
         return 0
     }
 
@@ -2174,6 +2708,14 @@ class Widget {
             } else if (was = BTN_DISK) {
                 this.Render()
                 try Run("ms-settings:storagesense")      ; Settings → System → Storage
+            } else if (was = BTN_EXT) {
+                this.ToggleExt()
+            } else if (was = BTN_SND || was = BTN_MIC) {
+                this.Render()
+                SetTimer(this.ShowSndMenu.Bind(this, was = BTN_SND ? 0 : 1), -1)
+            } else if (was = BTN_BT) {
+                this.Render()
+                SetTimer(ObjBindMethod(this, "ShowBtMenu"), -1)
             } else if (was = BTN_MAIN) {
                 if this.isOn
                     this.DoOff(0)
@@ -2621,8 +3163,30 @@ class Widget {
             this.Txt(g, SlotLabel(Cfg.Slots[i]), this.fBtn, fg, bx, ry, bw, rh, 1)
         }
 
+        ; ---- folding block "Звук и Bluetooth": a header (always) and three rows (when open) ----
+        ey := ry + rh + S(6)
+        this.rExt := [pad, ey, W - 2 * pad, S(20)]
+        re := this.rExt
+        if (this.hover = BTN_EXT || this.pressed = BTN_EXT)
+            Gp.FillRounded(g, ARGBc(Max(Min(255, btnA * 45 // 100 - (this.pressed = BTN_EXT ? 30 : 0)), 20), [70, 78, 92]), re[1], re[2], re[3], re[4], S(6))
+        extC := (this.extOpen || this.hover = BTN_EXT) ? fg : dim
+        this.Txt(g, Tr("Звук и Bluetooth"), this.fSub, extC, re[1] + S(8), re[2], re[3] - S(40), re[4], 0)
+        this.Txt(g, this.extOpen ? "▴" : "▾", this.fBtn, extC, re[1] + re[3] - S(24), re[2], S(18), re[4], 1)
+        ey += S(this.EXT_HEAD)
+        if this.extOpen {
+            rowW := W - 2 * pad, lwE := S(72)
+            this.rSnd := [pad, ey, rowW, S(26)]
+            this.rMic := [pad, ey + S(32), rowW, S(26)]
+            this.rBt := [pad, ey + S(64), rowW, S(26)]
+            this.DrawRow(g, this.rSnd, BTN_SND, Tr("Звук:"), this.sndName != "" ? this.sndName : Tr("нет устройств"), lwE, btnA, fg, dim)
+            this.DrawRow(g, this.rMic, BTN_MIC, Tr("Микрофон:"), this.micName != "" ? this.micName : Tr("нет устройств"), lwE, btnA, fg, dim)
+            this.DrawRow(g, this.rBt, BTN_BT, "Bluetooth:", this.BtText(), lwE, btnA, fg, dim)
+            ey += S(this.EXT_ROWS)
+        } else
+            this.rSnd := [0, 0, 0, 0], this.rMic := [0, 0, 0, 0], this.rBt := [0, 0, 0, 0]
+
         ; ---- transparency slider ----
-        sy := ry + rh + S(2)
+        sy := ey - S(4)
         this.rSlider := [pad, sy, W - 2 * pad, H - sy - S(2)]
         cy := sy + this.rSlider[4] / 2
         ir := S(6), ix := pad + S(4) + ir
